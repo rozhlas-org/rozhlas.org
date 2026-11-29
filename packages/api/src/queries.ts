@@ -984,39 +984,93 @@ const SIMILAR_MAX_DISTANCE = 0.95; // metadata (vec_shows) space — 4th-nbr p50
 const SIMILAR_TX_MAX_DISTANCE = 0.95;
 const SIMILAR_RRF_K = 60;
 const SIMILAR_TX_WEIGHT = 0.8; // down-weight the (newer, dilution-prone) transcript leg slightly
+const SIMILAR_AUTHOR_WEIGHT = 1.2; // other works by the same author ("Karel Poláček: …")
+const SIMILAR_AUTHOR_MAX = 3; // …but keep the list from turning into a bibliography
+const SIMILAR_PER_PROGRAMME = 2;
+// Programmes whose items make poor "listen next" picks from elsewhere: a Mozaika card is a
+// one-line topic over a whole ~40 min magazine broadcast (its transcript centroid is a blend
+// of unrelated segments). Scaled down, not dropped — they still fill otherwise-short lists.
+const SIMILAR_PROGRAMME_WEIGHT = new Map([["Mozaika", 0.5]]);
+
+// "Karel Poláček: Okresní město" → "Karel Poláček". 2–4 capitalised words before the colon,
+// so "Četba z románu …: X" or a bare surname ("Koubová: …") don't count as an author.
+const TITLE_AUTHOR = /^((?:\p{Lu}[\p{L}'’.-]*\s+){1,3}\p{Lu}[\p{L}'’-]+):\s/u;
+export function titleAuthor(title: string): string | null {
+  return title.match(TITLE_AUTHOR)?.[1] ?? null;
+}
+
+function l2(a: Float32Array, b: Float32Array): number {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += (a[i]! - b[i]!) ** 2;
+  return Math.sqrt(s);
+}
+
+/** Other shows titled "<author>: …", nearest (by metadata vector) first. */
+async function sameAuthorShows(showId: number, author: string, metaVec: Float32Array | null): Promise<number[]> {
+  const rows = await db
+    .select({ id: shows.id })
+    .from(shows)
+    .where(sql`${shows.title} LIKE ${author + ": %"} AND ${shows.id} != ${showId}`)
+    .orderBy(desc(shows.plays))
+    .limit(60);
+  const ids = rows.map((r) => r.id);
+  if (!metaVec) return ids;
+  const dist = new Map(ids.map((id) => {
+    const v = getEmbedding(id);
+    return [id, v && v.length === metaVec.length ? l2(metaVec, v) : Infinity] as const;
+  }));
+  return ids.sort((a, b) => dist.get(a)! - dist.get(b)!);
+}
 
 /**
- * Shows most similar to `showId`, fusing two local sqlite-vec KNN legs via Reciprocal Rank
- * Fusion: the metadata embedding (vec_shows) and the pooled transcript-content embedding
- * (vec_show_transcripts). No embedding API call. Over-fetches each leg, RRF-combines, then in
- * JS excludes the show itself + non-streamable shows, dedupes titles, and caps each programme
- * to 2. Zero regression when a show has no transcript vector (the transcript leg is empty, so
- * the order equals today's metadata-only ranking). [] if neither leg has hits.
+ * Shows most similar to `showId`, fusing local legs via Reciprocal Rank Fusion: the metadata
+ * embedding (vec_shows), the pooled transcript-content embedding (vec_show_transcripts) and
+ * other works by the same title-author. No embedding API call. Then in JS: drop the show
+ * itself, non-streamable shows and duplicate titles; prefer ≤2 per programme (cross-programme
+ * discovery) — but backfill from the capped ones rather than return a short list. [] if no leg
+ * has hits.
  */
 export async function similarShows(showId: number, limit = 8): Promise<ShowListItem[]> {
   const k = Math.max(24, limit * 6);
+  const [self] = await db
+    .select({ title: shows.title, showName: shows.showName })
+    .from(shows)
+    .where(eq(shows.id, showId))
+    .limit(1);
   const metaVec = getEmbedding(showId);
   const txVec = getShowTranscriptEmbedding(showId);
+  const author = self ? titleAuthor(self.title) : null;
   // Both KNN scans run off the main thread (vec-pool), concurrently.
-  const [metaKnn, txKnn] = await Promise.all([
+  const [metaKnn, txKnn, authorIds] = await Promise.all([
     metaVec ? knnShowsAsync(metaVec, k) : [],
     txVec ? knnShowsByTranscriptAsync(txVec, k) : [],
+    author ? sameAuthorShows(showId, author, metaVec) : [],
   ]);
   const metaHits = metaKnn.filter((h) => h.showId !== showId && h.distance <= SIMILAR_MAX_DISTANCE);
   const txHits = txKnn.filter((h) => h.showId !== showId && h.distance <= SIMILAR_TX_MAX_DISTANCE);
-  if (!metaHits.length && !txHits.length) return [];
+  if (!metaHits.length && !txHits.length && !authorIds.length) return [];
 
-  // RRF fuse (rank-based → robust across the two different vector spaces).
+  // RRF fuse (rank-based → robust across the different vector spaces).
   const score = new Map<number, number>();
   const add = (id: number, s: number) => score.set(id, (score.get(id) ?? 0) + s);
   metaHits.forEach((h, i) => add(h.showId, 1 / (SIMILAR_RRF_K + i + 1)));
   txHits.forEach((h, i) => add(h.showId, SIMILAR_TX_WEIGHT / (SIMILAR_RRF_K + i + 1)));
-  const ordered = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const authorSet = new Set(authorIds.slice(0, k));
+  [...authorSet].forEach((id, i) => add(id, SIMILAR_AUTHOR_WEIGHT / (SIMILAR_RRF_K + i + 1)));
 
-  const map = await showItemsByIds(ordered);
+  const map = await showItemsByIds([...score.keys()]);
+  const weighted = (id: number): number => {
+    const programme = map.get(id)?.showName ?? "";
+    const w = programme !== self?.showName ? (SIMILAR_PROGRAMME_WEIGHT.get(programme) ?? 1) : 1;
+    return score.get(id)! * w;
+  };
+  const ordered = [...score.keys()].sort((a, b) => weighted(b) - weighted(a));
+
   const out: ShowListItem[] = [];
+  const capped: ShowListItem[] = [];
   const perProgramme = new Map<string, number>();
   const seenTitles = new Set<string>();
+  let byAuthor = 0;
   for (const id of ordered) {
     const item = map.get(id);
     // never recommend something unplayable — but multi-part shows are playable
@@ -1024,15 +1078,23 @@ export async function similarShows(showId: number, limit = 8): Promise<ShowListI
     if (!item || !(item.streamable || item.streamablePartCount > 0)) continue;
     const titleKey = item.title.toLowerCase();
     if (seenTitles.has(titleKey)) continue; // drop re-published near-duplicates
+    seenTitles.add(titleKey);
+    const sameAuthor = authorSet.has(id);
+    if (sameAuthor && byAuthor >= SIMILAR_AUTHOR_MAX) continue;
     const key = item.showName ?? "";
     const n = perProgramme.get(key) ?? 0;
-    if (key && n >= 2) continue; // cap ≤2 per programme → favour cross-programme discovery
-    perProgramme.set(key, n + 1);
-    seenTitles.add(titleKey);
+    // the author's own works don't count against (or get blocked by) the programme cap
+    if (!sameAuthor && key && n >= SIMILAR_PER_PROGRAMME) {
+      capped.push(item);
+      continue;
+    }
+    if (sameAuthor) byAuthor++;
+    else perProgramme.set(key, n + 1);
     out.push(item);
-    if (out.length >= limit) break;
+    if (out.length >= limit) return out;
   }
-  return out;
+  // Too few distinct programmes nearby → fill with the capped ones (still in score order).
+  return out.concat(capped.slice(0, limit - out.length));
 }
 
 /** Increment the play counter for a show (fire-and-forget beacon target). */
