@@ -5,7 +5,7 @@ import type { APIRoute } from "astro";
 // Resilient: if the API is unreachable at build, emit the fixed routes only.
 const SITE = "https://rozhlas.org";
 const API = "https://api.rozhlas.org/api/sitemap-urls";
-const STATIC = ["/", "/programmes", "/omnisearch", "/transcripts", "/oblibene", "/historie"];
+const STATIC = ["/", "/programmes", "/omnisearch", "/transcripts", "/oblibene", "/historie", "/pristupnost"];
 
 function xmlEscape(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

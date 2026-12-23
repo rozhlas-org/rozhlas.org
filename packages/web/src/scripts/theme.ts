@@ -3,7 +3,7 @@
 // data-theme on <html> and persists. A pre-paint inline script in Base.astro applies
 // the stored choice before first paint (no flash); this wires the toggle + live updates.
 
-import type { IconName } from "./icons.ts";
+import { icon, tip, type IconName } from "./icons.ts";
 
 const KEY = "rozhlas:theme";
 type Pref = "system" | "light" | "dark";
@@ -39,8 +39,7 @@ function apply(p: Pref): void {
   const btn = document.getElementById("theme-toggle");
   if (btn) {
     const l = LABELS[p];
-    btn.querySelector("use")?.setAttribute("href", `#i-${l.icon}`);
-    btn.setAttribute("title", l.title);
+    btn.innerHTML = tip(l.title, icon(l.icon));
     btn.setAttribute("aria-label", l.aria);
   }
 }

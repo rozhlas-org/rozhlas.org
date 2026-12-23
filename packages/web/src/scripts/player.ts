@@ -9,12 +9,14 @@
 
 import { api } from "./api.ts";
 import { initPlayerDebug } from "./debug.ts";
-import { attr, countParts, esc, formatDuration, ownPartTitle, splitTitle } from "./format.ts";
-import { icon, setIcon } from "./icons.ts";
+import { successor } from "./focus.ts";
+import { attr, countParts, dots, esc, formatDuration, ownPartTitle, splitTitle } from "./format.ts";
+import { icon, setIcon, tip } from "./icons.ts";
 import { tint } from "./tint.ts";
 import { fitScale } from "./scale.ts";
+import { aloud, sayTime, sayTimeFrom, spoken } from "./spoken.ts";
 import { getProgress, keepPlace, resumeStartIndex } from "./progress.ts";
-import { notice } from "./notice.ts";
+import { announce, confirmed, notice } from "./notice.ts";
 import { getSavedShow, playUrl, savedCids, savedToDetail } from "./offline.ts";
 import {
   initPlayerTranscript,
@@ -149,13 +151,15 @@ let queueBadge: HTMLElement;
 let queuePanel: HTMLElement;
 let seeking = false;
 let shownSec = -1; // the second the clock shows, so it's written once a second, not on every tick
+let saidSec = -Infinity; // the second the slider's words are about
+const SAY_EVERY_SEC = 10;
 let listenLogged = false; // Historie: whether the current track's listen is recorded
 let shownSlug = ""; // the show the bar shows, to tell another one from another díl
 let onShow = (): void => {};
 
 /** From here up the player is one bar; below it a compact row that opens to the full screen.
  *  The same width as in tokens.css. */
-const wide = window.matchMedia("(min-width: 860px)");
+const wide = window.matchMedia("(min-width: 53.75em)");
 
 /** Keep the end of the page clear of the fixed bar, which grows with the reader's text size.
  *  Usually the value in tokens.css is right and nothing is written: a write restyles the page. */
@@ -187,16 +191,26 @@ function watchBack(close: (() => void) | null): void {
   backWatcher.addEventListener("close", close);
 }
 
-/** Everything behind the full screen is out of reach while it's open. */
-function setBehind(inert: boolean): void {
-  document.querySelectorAll<HTMLElement>(".site-header, .site-main, .site-footer, .tabbar").forEach((el) => (el.inert = inert));
+/** On a phone the full screen and the panels cover the page: everything behind is out of reach. */
+function syncBehind(): void {
+  const covered = !wide.matches && (bar.classList.contains("is-open") || queuePanelOpen() || isTranscriptOpen());
+  document.querySelectorAll<HTMLElement>(".skip, .site-header, .site-main, .site-footer, .tabbar").forEach((el) => (el.inert = covered));
+}
+
+/** The title leads to the show's page. Not in the compact row: the button that opens the full screen
+ *  lies over it there, and would take the taps of those who found the link without seeing it. */
+function linkTitle(): void {
+  if (q && (wide.matches || bar.classList.contains("is-open"))) titleLink.href = `/show/${encodeURIComponent(q.slug)}`;
+  else titleLink.removeAttribute("href");
 }
 
 function openPlayer(): void {
   if (wide.matches || bar.classList.contains("is-open")) return;
   bar.classList.add("is-open");
+  bar.setAttribute("role", "dialog");
   document.documentElement.classList.add("has-sheet");
-  setBehind(true);
+  linkTitle();
+  syncBehind();
   watchBack(() => closePlayer());
   document.getElementById("player-close")!.focus({ preventScroll: true });
 }
@@ -204,8 +218,10 @@ function openPlayer(): void {
 export function closePlayer(returnFocus = true): void {
   if (!bar.classList.contains("is-open")) return;
   bar.classList.remove("is-open");
+  bar.removeAttribute("role");
   document.documentElement.classList.remove("has-sheet");
-  setBehind(false);
+  linkTitle();
+  syncBehind();
   watchBack(null);
   if (returnFocus) document.getElementById("player-open")!.focus({ preventScroll: true });
 }
@@ -215,15 +231,20 @@ function syncPanels(): void {
   const queue = queuePanelOpen();
   const open = queue || isTranscriptOpen();
   document.documentElement.classList.toggle("has-panel", open);
-  watchBack(open ? () => (queue ? closeQueuePanel() : closeTranscript(true)) : null);
+  syncBehind();
+  watchBack(open ? closePanel : null);
 }
+
+const closePanel = (): void => (queuePanelOpen() ? closeQueuePanel() : closeTranscript(true));
 
 /** Skip ±15s within the current track (in-track seek, not a track/díl change). */
 function skip(delta: number): void {
   if (locked()) return;
   if (!q || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
   // Clamp below the very end so +15 can't trip `ended` → an accidental advanceQueue.
-  audio.currentTime = Math.max(0, Math.min(audio.currentTime + delta, audio.duration - 0.5));
+  const to = Math.max(0, Math.min(audio.currentTime + delta, audio.duration - 0.5));
+  audio.currentTime = to;
+  if (audio.paused) announce(sayTime(to)); // there's no sound to tell
 }
 
 function clock(sec: number): string {
@@ -240,29 +261,55 @@ function setBarArt(url: string | null | undefined): void {
   void tint(bar, url);
 }
 
-/** A play button turns into a pause button and back. */
+/** A play button turns into a pause button and back. Its name goes on saying what it plays. */
 function markPlaying(btn: HTMLElement, playing: boolean): void {
   setIcon(btn, playing ? "pause" : "play");
-  btn.setAttribute("aria-label", playing ? "Pozastavit" : (btn.dataset.label ?? "Přehrát"));
+  const label = btn.dataset.label ?? "Přehrát";
+  btn.setAttribute("aria-label", playing ? label.replace(/^\p{L}+/u, "Pozastavit") : label);
 }
 
-/** Put the needle, the clock and the slider at `pos` of `dur` seconds. */
+/** The button of what is in the player, playing or not. */
+function markCurrent(btn: HTMLElement, mine: boolean): void {
+  if (mine) btn.setAttribute("aria-current", "true");
+  else btn.removeAttribute("aria-current");
+}
+
+/** `disabled` drops the focus, so a button that has it only says that it does nothing now. */
+function enable(btn: HTMLButtonElement, on: boolean): void {
+  const held = !on && btn === document.activeElement;
+  btn.disabled = !on && !held;
+  if (held) btn.setAttribute("aria-disabled", "true");
+  else btn.removeAttribute("aria-disabled");
+}
+
+/** Put the needle, the clock and the slider at `pos` of `dur` seconds.
+ *  A slider that has the focus is left alone, a screen reader would talk over the recording with
+ *  every change; and for the rest its words change only now and then. */
 function showPosition(pos: number, dur: number): void {
   const at = dur > 0 ? Math.min(1, Math.max(0, pos / dur)) : 0;
   scaleEl.style.setProperty("--pos", `${(at * 100).toFixed(3)}%`);
-  if (!seeking) seek.value = String(Math.round(at * 1000));
   const sec = Math.floor(pos);
   if (sec === shownSec) return;
   shownSec = sec;
   posEl.textContent = clock(pos);
-  seek.setAttribute("aria-valuetext", `${clock(pos)} z ${clock(dur)}`);
+  if (seek === document.activeElement || seeking) return;
+  seek.value = String(sec);
+  if (Math.abs(sec - saidSec) >= SAY_EVERY_SEC) sayPosition(sec, dur);
 }
 
-/** A new recording: its length on the clock and on the scale. */
+/** The slider's value in words. The length is left out while it's being moved. */
+function sayPosition(sec: number, dur?: number): void {
+  saidSec = sec;
+  seek.setAttribute("aria-valuetext", sayTime(sec) + (dur ? ` z ${sayTimeFrom(dur)}` : ""));
+}
+
+/** A new recording: its length on the clock, the slider and the scale. */
 function showLength(dur: number): void {
   if (!Number.isFinite(dur)) return;
-  shownSec = -1; // the slider's text includes the length
+  shownSec = -1;
+  saidSec = -Infinity; // the slider's words include the length
   durEl.textContent = clock(dur);
+  seek.max = String(Math.max(1, Math.floor(dur)));
   fitScale(scaleEl, document.getElementById("player-labels")!, dur);
 }
 
@@ -272,17 +319,23 @@ function trackLines(): { title: string; sub: string } {
   const show = splitTitle(q!.showTitle);
   // A queued díl is loaded on its own (one part), and still is "3. díl".
   const part = t.idx === "single" ? "" : q!.parts.length > 1 ? `${t.idx}. díl z ${q!.parts.length}` : `${t.idx}. díl`;
-  return { title: show.name, sub: [part, part && ownPartTitle(q!.showTitle, t.title), show.by || q!.programme].filter(Boolean).join(" · ") };
+  return { title: show.name, sub: dots([part, part && ownPartTitle(q!.showTitle, t.title), show.by || q!.programme]) };
+}
+
+/** What came up after "previous" or "next". A díl that starts by itself introduces itself. */
+function sayTrack(): void {
+  const { title, sub } = trackLines();
+  announce(aloud(dots([title, sub])));
 }
 
 /** Enable transport for the current state: play/next live only if a queue waits. */
 function idleControls(): void {
   const hasQueue = getQueue().length > 0;
-  toggleBtn.disabled = !hasQueue; // play can still start a waiting queue
-  nextBtn.disabled = !hasQueue;
-  prevBtn.disabled = true;
-  back15.disabled = true; // in-track skip is meaningless with no track loaded
-  fwd15.disabled = true;
+  enable(toggleBtn, hasQueue); // play can still start a waiting queue
+  enable(nextBtn, hasQueue);
+  enable(prevBtn, false);
+  enable(back15, false); // in-track skip is meaningless with no track loaded
+  enable(fwd15, false);
   seek.disabled = true;
   nowEl.textContent = hasQueue ? `Ve frontě: ${countParts(getQueue().length)}` : "Vyberte si pořad";
 }
@@ -290,7 +343,7 @@ function idleControls(): void {
 /** Nothing loaded: neutral placeholder in the always-visible bar, transport dimmed. */
 function setIdle(): void {
   titleLink.textContent = "Nic nehraje";
-  titleLink.removeAttribute("href");
+  linkTitle();
   setBarArt(null);
   markPlaying(toggleBtn, false);
   showLength(0);
@@ -376,7 +429,7 @@ export async function playFromSlug(
   const [show, saved] = await Promise.all([resolveShow(slug), savedCids()]);
   const parts = show ? buildParts(show, saved) : [];
   if (!show || !parts.length) {
-    notice(show ? "Tohle zatím přehrát nejde." : "Přehrát se nepovedlo. Zkontrolujte připojení.", { show: true });
+    notice(show ? "Tohle zatím přehrát nejde." : "Přehrát se nepovedlo. Zkontrolujte připojení.");
     return false;
   }
 
@@ -482,6 +535,28 @@ function initMediaSession(): void {
   });
 }
 
+const RATE_NS = "rozhlas:rate:v1";
+/** How fast it's played, kept for the next time. */
+function initSpeed(): void {
+  const pick = document.getElementById("player-speed") as HTMLSelectElement;
+  const set = () => (audio.defaultPlaybackRate = audio.playbackRate = Number(pick.value)); // the default is what the next recording starts with
+  try {
+    const kept = localStorage.getItem(RATE_NS);
+    if (kept && [...pick.options].some((o) => o.value === kept)) pick.value = kept;
+  } catch {
+    /* storage blocked: the usual speed */
+  }
+  set();
+  pick.addEventListener("change", () => {
+    set();
+    try {
+      localStorage.setItem(RATE_NS, pick.value);
+    } catch {
+      /* only for now, then */
+    }
+  });
+}
+
 /** Reflect the real <audio>.paused state onto the toggle icon + Media Session. The
  *  icon is normally driven by `play`/`pause` events, but a *blocked* autoplay attempt
  *  (mobile background auto-advance) fires `play` first and then never truly plays — this
@@ -550,16 +625,16 @@ function load(autoplay: boolean): void {
   }
   const lines = trackLines();
   titleLink.textContent = lines.title;
-  nowEl.textContent = lines.sub;
+  nowEl.innerHTML = spoken(lines.sub);
   setBarArt(q.artwork);
   setMediaMetadata(t.title); // OS lock-screen / media controls
-  titleLink.href = `/show/${encodeURIComponent(q.slug)}`;
-  toggleBtn.disabled = false;
+  linkTitle();
+  enable(toggleBtn, true);
   seek.disabled = false;
-  prevBtn.disabled = false; // prev always at least restarts the díl
-  back15.disabled = false;
-  fwd15.disabled = false;
-  nextBtn.disabled = q.index >= q.parts.length - 1 && getQueue().length === 0; // true dead-end only
+  enable(prevBtn, true); // prev always at least restarts the díl
+  enable(back15, true);
+  enable(fwd15, true);
+  syncNext();
   rememberNow(); // survive a reload
   if (q.slug !== shownSlug) {
     shownSlug = q.slug;
@@ -583,6 +658,11 @@ function load(autoplay: boolean): void {
   transcriptOnTrackChange(); // refresh the panel for this díl if it's open
 }
 
+/** "Next" does nothing only at a true dead end. */
+function syncNext(): void {
+  enable(nextBtn, q!.index < q!.parts.length - 1 || getQueue().length > 0);
+}
+
 function toggle(): void {
   if (!q) {
     void advanceQueue(); // nothing loaded but a queue exists → start it
@@ -601,12 +681,13 @@ function prev(): void {
   if (q.index > 0) {
     q.index--; // previous díl within this show
     load(true);
-    return;
+    return sayTrack();
   }
   const prevShow = back.pop(); // first díl → the previously-played show
   if (prevShow) {
     q = prevShow;
     load(true);
+    sayTrack();
   } else {
     audio.currentTime = 0; // nothing behind → just restart
   }
@@ -617,9 +698,9 @@ function next(): void {
   if (q.index < q.parts.length - 1) {
     q.index++; // next díl within this show
     load(true);
-    return;
+    return sayTrack();
   }
-  if (getQueue().length) void advanceQueue(); // last díl → next queued show
+  if (getQueue().length) void advanceQueue().then(sayTrack); // last díl → next queued show
 }
 
 /**
@@ -634,19 +715,22 @@ export function syncNowPlaying(): void {
     const mine = !!q && row.dataset.slug === q.slug && row.dataset.idx === idx;
     row.classList.toggle("part--playing", mine);
     const btn = row.querySelector<HTMLElement>(".part__play");
-    if (btn) markPlaying(btn, mine && playing);
+    if (!btn) return;
+    markPlaying(btn, mine && playing);
+    markCurrent(btn, mine);
   });
   document.querySelectorAll<HTMLElement>(".show-card__badge").forEach((btn) => {
     const mine = !!q && btn.dataset.slug === q.slug && (btn.dataset.idx == null || btn.dataset.idx === idx);
     btn.dataset.label ??= btn.getAttribute("aria-label") ?? "";
     btn.classList.toggle("is-current", mine);
     markPlaying(btn, mine && playing);
+    markCurrent(btn, mine);
   });
   document.querySelectorAll<HTMLElement>(".show-detail__badge").forEach((btn) => {
     const mine = !!q && btn.dataset.slug === q.slug;
     // once it has played, the place written on the button at render time is out of date
     if (mine && audio.currentTime > 1) btn.dataset.label = "Pokračovat";
-    markPlaying(btn, mine && playing);
+    setIcon(btn, mine && playing ? "pause" : "play");
     btn.querySelector("span")!.textContent = mine && playing ? "Pozastavit" : btn.dataset.label!;
   });
 }
@@ -660,7 +744,7 @@ function queuePanelOpen(): boolean {
 function renderQueueBadge(): void {
   if (!queueBadge) return;
   const n = queuedPartCount();
-  queueBadge.textContent = String(n);
+  queueBadge.innerHTML = spoken(String(n), `(${aloud(countParts(n))})`);
   queueBadge.hidden = n === 0;
 }
 
@@ -677,14 +761,13 @@ function bumpBadge(): void {
 function renderQueueRow(it: QueueItem): string {
   const single = String(it.idx) === "single";
   const t = splitTitle(it.showTitle);
-  const sub = single ? [t.by || it.showName] : [`${it.idx}. díl`, ownPartTitle(it.showTitle, it.partTitle), t.by];
+  const sub = dots(single ? [t.by || it.showName] : [`${it.idx}. díl`, ownPartTitle(it.showTitle, it.partTitle), t.by]);
   return (
     `<li class="qrow" data-slug="${attr(it.slug)}" data-idx="${attr(String(it.idx))}">` +
     thumbHtml(it.artworkUrl) +
-    `<button class="qrow__play" type="button" title="Přehrát teď">` +
-    `<span class="qrow__title">${esc(t.name)}</span>` +
-    `<span class="qrow__sub">${esc(sub.filter(Boolean).join(" · "))}</span></button>` +
-    `<button class="icon-btn" data-act="remove-part" type="button" aria-label="${attr(`Odebrat z fronty: ${t.name}${single ? "" : `, ${it.idx}. díl`}`)}" title="Odebrat z fronty">${icon("close", "icon--s")}</button></li>`
+    `<button class="qrow__play" type="button"><span class="vh">Přehrát teď: </span>` +
+    `<span class="qrow__title" title="Přehrát teď">${esc(t.name)}</span> <span class="qrow__sub">${sub && spoken(sub, `(${aloud(sub)})`)}</span></button>` +
+    `<button class="icon-btn" data-act="remove-part" type="button" aria-label="${attr(`Odebrat z fronty: ${t.name}${single ? "" : `, ${it.idx}. díl`}`)}">${tip("Odebrat z fronty", icon("close", "icon--s"))}</button></li>`
   );
 }
 
@@ -692,16 +775,16 @@ function renderQueuePanel(): void {
   const items = getQueue();
   const now = q ? trackLines() : null;
   const nowRow = now
-    ? `<h3>Nyní hraje</h3><div class="qrow">${thumbHtml(q!.artwork)}<div class="qrow__play"><span class="qrow__title">${esc(now.title)}</span>` +
-      `<span class="qrow__sub">${esc(now.sub)}</span></div></div>`
+    ? `<h4>Nyní hraje</h4><div class="qrow">${thumbHtml(q!.artwork)}<div class="qrow__play"><span class="qrow__title">${esc(now.title)}</span>` +
+      `<span class="qrow__sub">${spoken(now.sub)}</span></div></div>`
     : "";
   const list = items.length
-    ? `<h3>Dál ve frontě (${items.length})</h3><ol>${items.map(renderQueueRow).join("")}</ol>`
+    ? `<h4>Dál ve frontě (${items.length})</h4><ol role="list">${items.map(renderQueueRow).join("")}</ol>`
     : `<p class="panel__empty">Fronta je prázdná. Celý pořad i jednotlivé díly do ní přidáte tlačítkem se znaménkem plus.</p>`;
   const clear = items.length ? `<button class="btn btn--danger queue__clear" type="button">Vymazat</button>` : "";
   const scrolled = queuePanel.querySelector(".panel__body")?.scrollTop ?? 0;
   queuePanel.innerHTML =
-    `<div class="panel__head"><h2>Fronta</h2>${clear}<button class="icon-btn queue__close" type="button" aria-label="Zavřít frontu" title="Zavřít frontu">${icon("close")}</button></div>` +
+    `<div class="panel__head"><h3>Fronta</h3>${clear}<button class="icon-btn queue__close" type="button" aria-label="Zavřít frontu">${tip("Zavřít frontu", icon("close"))}</button></div>` +
     `<div class="panel__body">${nowRow}${list}</div>`;
   queuePanel.querySelector(".panel__body")!.scrollTop = scrolled; // removing a row keeps your place
 }
@@ -727,12 +810,13 @@ function onQueueChanged(): void {
   renderQueueBadge();
   if (queuePanelOpen()) renderQueuePanel();
   // The queue draining/filling can flip the "next" dead-end state.
-  if (q) nextBtn.disabled = q.index >= q.parts.length - 1 && getQueue().length === 0;
+  if (q) syncNext();
   else idleControls(); // no track: play/next live only while a queue is waiting
 }
 
-/** A tick (and for a labelled button a word) for a moment after adding. */
-function flashAdd(btn: HTMLButtonElement, text: string): void {
+/** A tick (and for a labelled button a word) for a moment after adding `n` díly. */
+function flashAdd(btn: HTMLButtonElement, n: number): void {
+  const text = n ? "Přidáno" : "Už ve frontě";
   const label = btn.querySelector<HTMLElement>(".queue-add__label");
   if (label) {
     label.dataset.idle ??= label.textContent ?? "";
@@ -740,7 +824,7 @@ function flashAdd(btn: HTMLButtonElement, text: string): void {
   }
   btn.classList.add("is-added");
   setIcon(btn, "check");
-  notice(text);
+  announce(n > 1 ? `Do fronty přidáno: ${aloud(countParts(n))}` : n ? "Přidáno do fronty" : "Už je ve frontě");
   setTimeout(() => {
     btn.classList.remove("is-added");
     setIcon(btn, "plus");
@@ -755,18 +839,17 @@ function surfaceBarForQueue(): void {
 
 /**
  * "Add all díly" — the card only knows the count, so fetch the show once, queue all
- * its streamable díly, and report how many were *newly* added. The button is disabled
- * during the fetch, then flashes the result; resets on error.
+ * its streamable díly, and report how many were *newly* added. During the fetch the button
+ * is only busy: disabling it would take the focus away.
  */
 async function addAllToQueue(btn: HTMLButtonElement, slug: string): Promise<void> {
-  if (btn.disabled) return;
-  btn.disabled = true;
+  if (btn.getAttribute("aria-busy") === "true") return;
   btn.setAttribute("aria-busy", "true");
   try {
     const show = await resolveShow(slug);
     const parts = show ? buildQueueParts(show) : [];
     if (!parts.length) {
-      notice("Přidat do fronty se nepovedlo. Zkontrolujte připojení.", { show: true });
+      notice("Přidat do fronty se nepovedlo. Zkontrolujte připojení.");
       return;
     }
     const added = enqueueParts(
@@ -774,11 +857,10 @@ async function addAllToQueue(btn: HTMLButtonElement, slug: string): Promise<void
       { showTitle: show!.title, showName: show!.showName, artworkUrl: show!.artworkUrl },
       parts,
     );
-    flashAdd(btn, added > 0 ? "Přidáno" : "Už ve frontě");
+    flashAdd(btn, added);
     if (added > 0) bumpBadge();
     surfaceBarForQueue();
   } finally {
-    btn.disabled = false;
     btn.removeAttribute("aria-busy");
   }
 }
@@ -814,8 +896,18 @@ export function initPlayer(showChanged: () => void): void {
   nextBtn.addEventListener("click", next);
   document.getElementById("player-open")!.addEventListener("click", openPlayer);
   document.getElementById("player-close")!.addEventListener("click", () => closePlayer());
-  titleLink.addEventListener("click", () => closePlayer(false)); // it leads to the show's page
-  wide.addEventListener("change", () => closePlayer(false));
+  wide.addEventListener("change", () => {
+    closePlayer(false);
+    linkTitle();
+    syncPanels();
+  });
+  // Where the browser has no CloseWatcher. On a wide screen the panels don't cover anything and
+  // stay until their own button closes them.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || wide.matches) return;
+    if (bar.classList.contains("is-open")) closePlayer();
+    else if (queuePanelOpen() || isTranscriptOpen()) closePanel();
+  });
   watchBarHeight();
 
   // The play button of a card or of the show's page.
@@ -844,10 +936,9 @@ export function initPlayer(showChanged: () => void): void {
     if (slug && idx != null) void playFromSlug(slug, idx);
   });
 
-  // Transcript hit (search result) or segment (detail-page přepis) → play the
-  // show's díl at that timestamp.
+  // A place found in a transcript → play the show's díl from there.
   document.addEventListener("click", (e) => {
-    const hit = (e.target as HTMLElement).closest<HTMLElement>(".tx-hit, .tx-seg");
+    const hit = (e.target as HTMLElement).closest<HTMLElement>("[data-seek]");
     if (!hit) return;
     e.preventDefault();
     const slug = hit.dataset.slug;
@@ -857,6 +948,7 @@ export function initPlayer(showChanged: () => void): void {
   });
 
   initMediaSession(); // OS lock-screen / media-key controls
+  initSpeed();
 
   // ---- live transcript panel ("Přepis") ----
   initPlayerTranscript({
@@ -905,7 +997,7 @@ export function initPlayer(showChanged: () => void): void {
         idx: btn.dataset.idx,
         title: btn.dataset.parttitle ?? `${btn.dataset.idx}. díl`,
       });
-      flashAdd(btn, added ? "Přidáno" : "Už ve frontě");
+      flashAdd(btn, added ? 1 : 0);
       if (added) bumpBadge();
       surfaceBarForQueue();
     } else {
@@ -914,20 +1006,21 @@ export function initPlayer(showChanged: () => void): void {
     }
   });
 
-  // Panel actions (play-now / reorder / remove / clear) — delegated on the panel.
-  queuePanel.addEventListener("click", (e) => {
+  // Panel actions (play-now / remove / clear). On the document, or a screen reader would call
+  // the whole panel clickable.
+  document.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
+    if (!queuePanel.contains(t)) return;
     if (t.closest(".queue__close")) {
       closeQueuePanel();
       return;
     }
     const clearBtn = t.closest<HTMLButtonElement>(".queue__clear");
     if (clearBtn) {
-      if (clearBtn.dataset.confirm === "1") clearQueue();
-      else {
-        clearBtn.dataset.confirm = "1"; // two-step confirm
-        clearBtn.textContent = "Opravdu vymazat?";
-      }
+      if (!confirmed(clearBtn)) return;
+      clearQueue();
+      announce("Fronta je prázdná");
+      queuePanel.querySelector<HTMLElement>(".queue__close")!.focus();
       return;
     }
     const row = t.closest<HTMLElement>(".qrow[data-slug]");
@@ -935,13 +1028,18 @@ export function initPlayer(showChanged: () => void): void {
     const slug = row.dataset.slug!;
     const idx = row.dataset.idx;
     const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
-    if (act === "remove-part") removePart(slug, idx!);
-    else if (t.closest(".qrow__play")) {
+    if (act === "remove-part") {
+      const at = [...queuePanel.querySelectorAll(".qrow[data-slug]")].indexOf(row);
+      removePart(slug, idx!);
+      announce("Odebráno z fronty");
+      // a keyboard goes on from the row that took its place
+      (successor("#player-queue [data-act=remove-part]", at) ?? queuePanel.querySelector<HTMLElement>(".queue__close")!).focus({ preventScroll: true });
+    } else if (t.closest(".qrow__play")) {
       // Play this díl now; every other queued díl stays put.
       const item = takePart(slug, idx!);
       if (item) {
         void playQueuePart(item);
-        closeQueuePanel(false);
+        closeQueuePanel();
       }
     }
   });
@@ -949,19 +1047,51 @@ export function initPlayer(showChanged: () => void): void {
   onQueueChange(onQueueChanged);
   onQueueChanged(); // initial badge from any persisted queue
 
-  // Seek bar (0..1000 fraction of duration). Commit the seek ONCE, on release.
-  // A type=range fires `input` continuously while dragging; writing currentTime on
-  // every event fires a storm of range-request seeks that can wedge the streamed
-  // <audio>. So during the drag we only preview the time, and seek on `change`.
-  const seekPos = () => (audio.duration ? (Number(seek.value) / 1000) * audio.duration : 0);
-  seek.addEventListener("input", () => {
+  // The slider, in seconds. The recording moves ONCE, when the slider stops: every write to
+  // currentTime is a new range request, and a drag or a held key would fire a storm of them that
+  // can wedge the streamed <audio>. Until then only the needle and the clock move.
+  let dragged = false;
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const place = () => (seeking ? Number(seek.value) : audio.currentTime);
+  const slide = (sec: number) => {
     seeking = true;
-    if (audio.duration) showPosition(seekPos(), audio.duration);
-  });
-  seek.addEventListener("change", () => {
-    if (audio.duration) audio.currentTime = seekPos();
+    const to = Math.max(0, Math.min(sec, audio.duration - 0.5)); // the very end would start the next díl
+    seek.value = String(Math.round(to));
+    showPosition(to, audio.duration);
+    sayPosition(Math.round(to));
+  };
+  const land = () => {
+    clearTimeout(settle);
+    if (audio.duration) audio.currentTime = Math.min(Number(seek.value), audio.duration - 0.5);
     seeking = false;
+  };
+  const landSoon = () => {
+    clearTimeout(settle);
+    settle = setTimeout(land, 400);
+  };
+  seek.addEventListener("pointerdown", () => (dragged = true));
+  seek.addEventListener("input", () => audio.duration && slide(Number(seek.value)));
+  seek.addEventListener("change", () => {
+    if (dragged) land();
+    else landSoon(); // a screen reader on a phone moves it with flicks, each one a change
+    dragged = false;
   });
+  // Its own steps on keys: a second, the default one, is no way through half an hour. A flick
+  // can come as an arrow too, so with a finger the steps are longer.
+  const step = window.matchMedia("(pointer: coarse)").matches ? 30 : 5;
+  seek.addEventListener("keydown", (e) => {
+    if (!audio.duration || e.ctrlKey || e.metaKey || e.altKey) return;
+    const at = place();
+    const to = {
+      ArrowRight: at + step, ArrowUp: at + step, ArrowLeft: at - step, ArrowDown: at - step,
+      PageUp: at + 60, PageDown: at - 60, Home: 0, End: audio.duration,
+    }[e.key];
+    if (to == null) return;
+    e.preventDefault();
+    slide(to);
+    landSoon();
+  });
+  seek.addEventListener("focus", () => audio.duration && sayPosition(Math.floor(audio.currentTime), audio.duration));
 
   // Stall safeguard: if playback hangs (slow/aborted range request after a seek)
   // with no progress for a while, reload the src and restore the position so the
@@ -1028,6 +1158,7 @@ export function initPlayer(showChanged: () => void): void {
     if (recoverTries > 3) {
       clearStall();
       audio.pause(); // real pause → the `pause` handler restores the icon + Media Session "paused"
+      notice("Nahrávka se nenačítá. Zkuste ji za chvíli pustit znovu.");
       return;
     }
     reloadAt(pos, !audio.paused);
@@ -1049,8 +1180,15 @@ export function initPlayer(showChanged: () => void): void {
     recover();
   });
 
-  // Show that it's still loading: a pause icon over silence looks broken.
-  const syncBuffering = () => bar.classList.toggle("is-buffering", !audio.paused && audio.readyState < 3);
+  // Show that it's still loading, and say it if it takes long: a pause icon over silence looks broken.
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const syncBuffering = () => {
+    const on = !audio.paused && audio.readyState < 3;
+    if (on === bar.classList.contains("is-buffering")) return;
+    bar.classList.toggle("is-buffering", on);
+    clearTimeout(waiting);
+    if (on) waiting = setTimeout(() => announce("Nahrávka se načítá"), 2000);
+  };
   for (const ev of ["play", "waiting", "playing", "canplay", "pause", "emptied", "error"]) audio.addEventListener(ev, syncBuffering);
 
   audio.addEventListener("timeupdate", () => {

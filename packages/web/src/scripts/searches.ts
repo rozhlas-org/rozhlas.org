@@ -1,8 +1,9 @@
 // What was searched for, kept in this browser only. An empty search page lists it, and every
 // search field offers it while typing.
 
-import { attr, esc } from "./format.ts";
-import { icon } from "./icons.ts";
+import { attr, countOf, esc } from "./format.ts";
+import { icon, tip } from "./icons.ts";
+import { announce } from "./notice.ts";
 
 const NS = "rozhlas:searches:v1";
 const CAP = 50;
@@ -61,7 +62,7 @@ function rows(items: string[], action: string): string {
     .map(
       (q) =>
         `<li><a href="${attr(`${action}?q=${encodeURIComponent(q)}`)}">${icon("history", "icon--s")}<span>${esc(q)}</span></a>` +
-        `<button class="icon-btn" type="button" data-forget="${attr(q)}" aria-label="${attr(`Odebrat z hledaných: ${q}`)}" title="Odebrat z hledaných">${icon("close", "icon--s")}</button></li>`,
+        `<button class="icon-btn" type="button" data-forget="${attr(q)}" aria-label="${attr(`Odebrat z hledaných: ${q}`)}">${tip("Odebrat z hledaných", icon("close", "icon--s"))}</button></li>`,
     )
     .join("");
 }
@@ -72,7 +73,7 @@ export function searchedBefore(action: string): string {
   if (!items.length) return "";
   return (
     `<div class="recent"><div class="recent__head"><h2>Nedávno hledané</h2><button class="btn btn--danger search-clear" type="button">Vymazat</button></div>` +
-    `<ul>${rows(items, action)}</ul></div>`
+    `<ul role="list">${rows(items, action)}</ul></div>`
   );
 }
 
@@ -93,11 +94,15 @@ function offer(form: HTMLFormElement): void {
   if (!drop) {
     drop = document.createElement("ul");
     drop.className = "recent-drop";
+    drop.setAttribute("role", "list");
+    drop.hidden = true;
     drop.setAttribute("aria-label", "Nedávno hledané");
     form.append(drop);
   }
+  const opens = drop.hidden && html;
   drop.innerHTML = html;
   drop.hidden = !html;
+  if (opens) announce(`Pod polem: ${countOf(drop.children.length, "nedávné hledání", "nedávná hledání", "nedávných hledání")}`);
 }
 
 /** Only hidden: taking a focused link out of the page would fire focusout and close it again. */

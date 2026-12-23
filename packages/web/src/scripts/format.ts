@@ -16,9 +16,10 @@ export function attr(s: unknown): string {
   return esc(s);
 }
 
-/** "a · b · c" from the parts that exist; the dot stays with the word before it. */
+/** "a · b · c" from the parts that exist; the dot stays with the word before it. As text: spoken()
+ *  puts it in the page. */
 export function dots(parts: (string | null | undefined | false)[]): string {
-  return parts.filter(Boolean).map((p) => esc(p)).join("\u00a0· ");
+  return parts.filter(Boolean).join("\u00a0· ");
 }
 
 export function formatDuration(sec?: number | null): string {
@@ -49,7 +50,7 @@ export function formatCount(n: number): string {
   return String(n).replace(/\B(?=(\d{3})+$)/g, "\u00a0");
 }
 
-const MONTHS = "ledna února března dubna května června července srpna září října listopadu prosince".split(" ");
+export const MONTHS = "ledna února března dubna května června července srpna září října listopadu prosince".split(" ");
 
 /** "3. srpna 2026" */
 export function formatDate(d?: string | number | null): string {
@@ -176,6 +177,10 @@ export function splitTitle(title: string): TitleParts {
   if (name.length < 3) return { by: "", name: title.trim(), sub: "" };
   return { by, name: name.replace(/(?<![.\s]\p{Lu}|\.)\.$/u, ""), sub };
 }
+
+/** The name of a show inside its link. The full title is there for a mouse; without role="none"
+ *  a screen reader in Chromium would read that as well. */
+export const titleHtml = (title: string): string => `<span role="none" title="${attr(title)}">${esc(splitTitle(title).name)}</span>`;
 
 /** A díl's own title, or "" when it only repeats the show's (then "3. díl" says more). */
 export function ownPartTitle(showTitle: string, partTitle: string | null | undefined): string {

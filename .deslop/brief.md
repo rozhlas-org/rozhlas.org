@@ -30,11 +30,12 @@ often in the dark. Many visitors are locked out of playback and only browse.
   the heard part filled in), or the díl you are on.
 - **Resuming** comes first on the home page ("Rozposlouchané"), without the show that is already
   in the player. The two trade places at once when another show starts. A row can be swiped away
-  (a mouse and a keyboard get a button); that never deletes the place in the recording, playing
-  the show again brings the row back, and "Vrátit" undoes it.
+  or taken out with its ✕ (with a mouse it shows under it); that never deletes the place in the
+  recording, playing the show again brings the row back, and "Vrátit" undoes it.
 - **Past searches** drop down from a search field and are listed on the empty search page, in
   place of the examples. They stay in the browser and can be removed one by one or all at once.
-- **Messages** show in one line above the player (notice.ts): a failure, or something to take back.
+- **Messages** show in one line above the player (`notice`): a failure, or something to take back.
+  What the eye can see anyway is only said to a screen reader (`announce`).
 - **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
 - **Navigation:** on a phone four tabs within thumb reach, a compact player above them that opens
   to full screen; on a wide screen a header and a one-row player.
@@ -42,7 +43,35 @@ often in the dark. Many visitors are locked out of playback and only browse.
   with reduced motion.
 - **Technical details** (IPFS addresses, play counts) sit under one disclosure on the show's page.
 - **Sizes:** everything on a 4 px grid; radii 4 / 8 / 12 / 20 / full; touch targets 44 px.
+  Breakpoints are in em, so a larger text in the browser gets the layout of a narrower screen.
 - **Both themes** are first-class; the dark one shows elevation with lighter surfaces.
+
+## Accessibility
+
+WCAG 2.2 AA is the floor. The aim: a blind person finds, plays and leaves a show as easily as
+anybody else. How it sounds was tried with Orca in Firefox and Chromium.
+
+- **Names:** in a list a button says which show it belongs to ("Oblíbené: Krakatit"). What is
+  written on a button or a link is in its name as it is, or it can't be operated by voice. The
+  state is in `aria-pressed`, `aria-expanded` and `aria-current`, not in the name.
+- **Short forms** ("1 h 52 min", "12:34", "22. 12.", "·") are for the eye. Text outside controls
+  has the words as well, from `spoken()` and `factLine()`. A line is one piece of text: VoiceOver
+  on a phone stops at every element. Hidden words after a name go in brackets, a comma would get a
+  space before it.
+- **Focus** never falls back to the top of the page. In a new view it goes to the heading (of the
+  results after a search), going back to the link that was followed, after sorting it stays, after
+  removing something it moves to what took its place (focus.ts). A button that has it is never
+  `disabled`, only `aria-disabled` or `aria-busy`.
+- **Announcements** tell what couldn't be known otherwise: how many were found, what was added or
+  removed, what failed. Nothing talks over the recording.
+- **Hints** (`title`) go inside a button (`tip()`); on it they are read after the name.
+- **Transcripts** are paragraphs with one button each. Following the voice stops when the reader
+  goes elsewhere in the text, and starts again only when asked to.
+- **Every gesture** has a button that does the same with one tap.
+- **Settings of the system** are followed: text up to 200 %, more contrast, forced colours, less
+  motion, light and dark.
+- **Locked visitors** get the same care. What they don't have isn't mentioned to them.
+- **/pristupnost** says how to use the site and what isn't good yet. Keep it true.
 
 ## Admin
 
@@ -60,11 +89,11 @@ and adds `assets/admin.css`. A change of the site's styles shows there after the
 ## Keep
 
 - A star on every card and show, a plus on every show and díl, the player always on screen, 15 s
-  skips. The queue closes only by its own buttons or the phone's back gesture.
+  skips. The queue closes only by its own buttons, on a phone also by the back gesture and Escape.
 - First load: fonts are self-hosted and few, `Intl` formatters stay out of the lists (format.ts),
   a button carries one icon.
 
 ## Assumed, not asked
 
-Accessibility target WCAG 2.2 AA; Czech only; keep the existing brand colours; keep the features
-that were there. Two went: titles that scroll sideways and the programme link on cards.
+Czech only; keep the existing brand colours; keep the features that were there. Two went: titles
+that scroll sideways and the programme link on cards.

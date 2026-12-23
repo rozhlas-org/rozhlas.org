@@ -10,7 +10,7 @@ import "@fontsource-variable/radio-canada-big/index.css";
 import "../styles/styles.css";
 import { API_BASE } from "../scripts/api.ts";
 import { ICON_PATHS } from "../icons-data.ts";
-import { icon } from "../scripts/icons.ts";
+import { icon, tip } from "../scripts/icons.ts";
 
 interface Props {
   title?: string;
@@ -171,6 +171,10 @@ const jsonLd = {
       {Object.entries(ICON_PATHS).map(([name, d]) => <symbol id={`i-${name}`} viewBox="0 0 256 256"><path d={d} /></symbol>)}
     </svg>
 
+    {/* The first stops for a keyboard. app.ts moves the focus, the address stays as it is. */}
+    <a class="skip" href="#app">Přeskočit na obsah</a>
+    <a class="skip" href="#player">Přeskočit na přehrávač</a>
+
     {/* data-match: the paths a link stands for, app.ts marks it as current on them. */}
     <header class="site-header">
       <a class="site-header__brand" href="/">
@@ -188,7 +192,7 @@ const jsonLd = {
         <a href="/oblibene" data-match="/oblibene">Oblíbené</a>
         <a href="/stazene" data-match="/stazene">Stažené</a>
       </nav>
-      <form class="search" action="/omnisearch" method="get" role="search">
+      <form class="search" action="/omnisearch" method="get" role="search" aria-label="Hledat v archivu">
         <label class="field field--s">
           <Fragment set:html={icon("search", "icon--s")} />
           <input type="search" name="q" placeholder="Hledat pořad" aria-label="Hledat pořad" enterkeyhint="search" autocomplete="off" />
@@ -236,6 +240,7 @@ const jsonLd = {
 
     <footer class="site-footer">
       <p>Archiv mluveného slova Českého rozhlasu se zaměřením na četbu. Audio se přehrává přes IPFS.</p>
+      <p><a href="/pristupnost">Přístupnost</a></p>
       {/* Revealed by pwa.ts only when the browser offers installation. */}
       <button id="install-app" class="btn" type="button" hidden>
         <Fragment set:html={icon("download", "icon--s")} />Instalovat aplikaci
@@ -252,10 +257,15 @@ const jsonLd = {
       </details>
     </footer>
 
+    {/* Messages for screen readers (announce in notice.ts). Outside the player, which a locked
+        visitor doesn't have. */}
+    <div id="live" class="vh" aria-live="polite"></div>
+
     {/* Persistent player: lives in the shell (outside #app) so SPA navigation never stops
         playback. Filled/controlled by scripts/player.ts; styles.css lays the same elements out
         as a compact row or a full screen (phone) and as one bar (wide). */}
-    <section id="player" class="player" aria-label="Přehrávač">
+    <section id="player" class="player" aria-labelledby="player-name">
+      <h2 id="player-name" class="vh">Přehrávač</h2>
       <div class="player__bar">
         <button id="player-close" class="icon-btn player__close" type="button" aria-label="Zmenšit přehrávač" set:html={icon("down")} />
         <div class="player__art"><span id="player-art" class="cover"></span></div>
@@ -264,25 +274,31 @@ const jsonLd = {
           <p id="player-now" class="player__now"></p>
         </div>
         <div class="player__seek">
-          <span id="player-pos" class="player__time">0:00</span>
+          {/* The clocks are for the eye, the slider says the same in words. */}
+          <span id="player-pos" class="player__time" aria-hidden="true">0:00</span>
           <div id="player-scale" class="scale">
             <svg class="scale__ticks" aria-hidden="true"></svg>
             <svg class="scale__ticks scale__ticks--done" aria-hidden="true"></svg>
             <span class="scale__needle"></span>
-            <input id="player-seek" type="range" min="0" max="1000" value="0" aria-label="Pozice v nahrávce" disabled />
+            <input id="player-seek" type="range" min="0" value="0" aria-label="Pozice v nahrávce" disabled />
           </div>
           <span id="player-labels" class="player__labels" aria-hidden="true"></span>
-          <span id="player-dur" class="player__time">0:00</span>
+          <span id="player-dur" class="player__time" aria-hidden="true">0:00</span>
         </div>
         {/* Disabled in static markup; player.ts enables them once a track or queue is ready. */}
         <div class="player__transport">
-          <button id="player-prev" class="icon-btn" type="button" aria-label="Předchozí" disabled set:html={icon("prev")} />
-          <button id="player-back15" class="icon-btn player__skip" type="button" aria-label="Zpět o 15 sekund" title="Zpět o 15 s" disabled set:html={`${icon("back")}<span>15</span>`} />
+          <button id="player-prev" class="icon-btn" type="button" aria-label="Předchozí díl" disabled set:html={tip("Předchozí díl", icon("prev"))} />
+          <button id="player-back15" class="icon-btn player__skip" type="button" aria-label="Zpět o 15 sekund" disabled set:html={tip("Zpět o 15 sekund", `${icon("back")}<span>15</span>`)} />
           <button id="player-toggle" class="icon-btn" type="button" aria-label="Přehrát" disabled set:html={icon("play")} />
-          <button id="player-fwd15" class="icon-btn player__skip" type="button" aria-label="Vpřed o 15 sekund" title="Vpřed o 15 s" disabled set:html={`${icon("forward")}<span>15</span>`} />
-          <button id="player-next" class="icon-btn" type="button" aria-label="Další" disabled set:html={icon("next")} />
+          <button id="player-fwd15" class="icon-btn player__skip" type="button" aria-label="Vpřed o 15 sekund" disabled set:html={tip("Vpřed o 15 sekund", `${icon("forward")}<span>15</span>`)} />
+          <button id="player-next" class="icon-btn" type="button" aria-label="Další díl" disabled set:html={tip("Další díl", icon("next"))} />
         </div>
         <div class="player__extra">
+          <span class="btn btn--quiet player__speed" role="none" title="Rychlost přehrávání">
+            <select id="player-speed" aria-label="Rychlost přehrávání">
+              {["0.75", "1", "1.25", "1.5", "1.75", "2"].map((rate) => <option value={rate} selected={rate === "1"}>{rate.replace(".", ",")}×</option>)}
+            </select>
+          </span>
           <button id="player-transcript-toggle" class="btn btn--quiet" type="button" aria-expanded="false" aria-controls="player-transcript" disabled>
             <Fragment set:html={icon("transcript")} />Přepis
           </button>
@@ -291,9 +307,9 @@ const jsonLd = {
           </button>
         </div>
         {/* Phone only: the whole compact row opens the full screen. */}
-        <button id="player-open" class="player__open" type="button" aria-label="Otevřít přehrávač"></button>
+        <button id="player-open" class="player__open" type="button" aria-haspopup="dialog" aria-label="Otevřít přehrávač"></button>
       </div>
-      <p id="player-status" class="player__status" role="status"></p>
+      <p id="player-notice" class="player__notice"></p>
       <audio id="player-audio" preload="none"></audio>
       {/* Queue ("Fronta") and live transcript ("Přepis"), rendered by player.ts and
           player-transcript.ts; here so navigation can't destroy them. */}

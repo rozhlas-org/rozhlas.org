@@ -5,13 +5,15 @@
 
 import { api } from "./api.ts";
 import { locked } from "./auth.ts";
-import { attr, dots, esc, formatLength, splitTitle } from "./format.ts";
+import { successor } from "./focus.ts";
+import { attr, formatLength, splitTitle, titleHtml } from "./format.ts";
 import { getHistory, type HistoryEntry } from "./history.ts";
-import { icon } from "./icons.ts";
+import { icon, tip } from "./icons.ts";
 import { calm } from "./motion.ts";
 import { notice } from "./notice.ts";
 import { currentSlug } from "./player.ts";
 import { lastPlayed, putAway } from "./progress.ts";
+import { factLine } from "./spoken.ts";
 
 const SHOWN = 6;
 
@@ -24,13 +26,13 @@ function row(e: HistoryEntry): string {
   if (last.done && next == null) return "";
   const t = splitTitle(e.title);
   const left = last.dur ? `zbývá ${formatLength(last.dur - last.t)}` : `poslechnuto ${formatLength(last.t)}`;
-  const place = next != null ? `${next}. díl` : dots([last.idx !== "single" && `${last.idx}. díl`, left]);
+  const place = next != null ? `${next}. díl` : factLine([last.idx !== "single" && `${last.idx}. díl`, left]);
   return (
-    `<div class="resume__item" data-slug="${attr(e.slug)}"><span class="resume__under" aria-hidden="true">${icon("close", "icon--s")}Odebrat</span>` +
+    `<li class="resume__item" data-slug="${attr(e.slug)}"><span class="resume__under" aria-hidden="true">${icon("close", "icon--s")}Odebrat</span>` +
     `<div class="resume__row"><span class="cover">${e.artworkUrl ? `<img src="${attr(e.artworkUrl)}" alt="" />` : ""}</span>` +
-    `<div class="resume__text"><a href="/show/${encodeURIComponent(e.slug)}" title="${attr(e.title)}">${esc(t.name)}</a><span>${place}</span></div>` +
-    `<button class="icon-btn resume__remove" type="button" aria-label="${attr(`Odebrat z rozposlouchaných: ${t.name}`)}" title="Odebrat z rozposlouchaných">${icon("close", "icon--s")}</button>` +
-    `<button class="icon-btn show-card__badge" type="button" data-slug="${attr(e.slug)}"${next != null ? ` data-idx="${attr(String(next))}"` : ""} aria-label="${attr(`Pokračovat: ${t.name}`)}">${icon("play")}</button></div></div>`
+    `<div class="resume__text"><a href="/show/${encodeURIComponent(e.slug)}">${titleHtml(e.title)}</a><p>${place}</p></div>` +
+    `<button class="icon-btn resume__remove" type="button" aria-label="${attr(`Odebrat z rozposlouchaných: ${t.name}`)}">${tip("Odebrat z rozposlouchaných", icon("close", "icon--s"))}</button>` +
+    `<button class="icon-btn show-card__badge" type="button" data-slug="${attr(e.slug)}"${next != null ? ` data-idx="${attr(String(next))}"` : ""} aria-label="${attr(`Pokračovat: ${t.name}`)}">${icon("play")}</button></div></li>`
   );
 }
 
@@ -54,7 +56,7 @@ export function resumeSection(): string {
   const items = rows();
   return (
     `<section class="resume-section" aria-label="Rozposlouchané"${items.length ? "" : " hidden"}>` +
-    `<div class="head"><h2>Rozposlouchané</h2></div><div class="resume">${items.join("")}</div></section>`
+    `<div class="head"><h2>Rozposlouchané</h2></div><ul class="resume" role="list">${items.join("")}</ul></section>`
   );
 }
 
@@ -77,7 +79,8 @@ export function mountResume(): void {
 function loadCovers(): void {
   document.querySelectorAll<HTMLElement>(".resume__item").forEach(async (item) => {
     const el = item.querySelector(".cover:empty");
-    const show = el && (await api.show(item.dataset.slug!).catch(() => null));
+    if (!el) return;
+    const show = await api.show(item.dataset.slug!).catch(() => null);
     if (show?.artworkUrl) el.innerHTML = `<img src="${attr(show.artworkUrl)}" alt="" />`;
   });
 }
@@ -143,17 +146,14 @@ function remove(item: HTMLElement): void {
   };
   show(true);
   notice("Odebráno z rozposlouchaných", {
-    action: {
-      label: "Vrátit",
-      run: () => {
-        show(false);
-        document.querySelector<HTMLElement>(`.resume__item[data-slug="${CSS.escape(slug)}"] a`)?.focus({ preventScroll: true });
-      },
+    label: "Vrátit",
+    run: () => {
+      show(false);
+      document.querySelector<HTMLElement>(`.resume__item[data-slug="${CSS.escape(slug)}"] a`)?.focus({ preventScroll: true });
     },
   });
   if (!focused) return;
-  const left = document.querySelectorAll<HTMLElement>(".resume__remove");
-  (left[Math.min(at, left.length - 1)] ?? document.querySelector<HTMLElement>("#player-status button"))?.focus({ preventScroll: true });
+  (successor(".resume__remove", at) ?? document.querySelector<HTMLElement>("#player-notice button"))?.focus({ preventScroll: true });
 }
 
 const SLOP = 10; // px a finger moves before it's a swipe and not a tap
