@@ -152,7 +152,7 @@ export async function listShows(f: ListFilters) {
 
 /** Every show that was ever played, those with the most plays in the period first, then by their total. */
 async function mostPlayed(period: Period, where?: SQL): Promise<{ id: number; plays: number }[]> {
-  const cond = and(sql`${shows.plays} > 0`, where); // not gt(): a partial index needs to see the zero
+  const cond = and(gt(shows.plays, 0), where);
   const byTotal = [desc(shows.plays), desc(shows.publishedAt), desc(shows.id)];
   if (period === "all") return db.select({ id: shows.id, plays: shows.plays }).from(shows).where(cond).orderBy(...byTotal);
   const since = new Date(Date.now() - (PERIOD_HOURS[period] + 1) * HOUR); // the hour the period began in counts whole
