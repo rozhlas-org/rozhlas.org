@@ -1,7 +1,7 @@
 // Typed client for the rozhlas.org JSON API. Mirrors the shapes returned by
 // packages/api (queries.ts / omnisearch.ts). All calls are client-side.
 
-const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? "https://api.rozhlas.org").replace(/\/$/, "");
+export const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? "https://api.rozhlas.org").replace(/\/$/, "");
 
 export type SortKey = "added" | "plays" | "alpha";
 
@@ -154,6 +154,13 @@ export interface TranscriptSearchResult {
   ftsHits: number;
 }
 
+declare global {
+  interface Window {
+    /** Requests the inline script in Base.astro started before this bundle loaded, by URL. */
+    earlyFetches?: Record<string, Promise<Response>>;
+  }
+}
+
 async function getJSON<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const url = new URL(API_BASE + path);
   if (params) {
@@ -161,7 +168,9 @@ async function getJSON<T>(path: string, params?: Record<string, string | number 
       if (v !== undefined && v !== "" && v !== null) url.searchParams.set(k, String(v));
     }
   }
-  const res = await fetch(url, { headers: { accept: "application/json" } });
+  const early = window.earlyFetches?.[url.href];
+  delete window.earlyFetches?.[url.href]; // a response body can be read only once
+  const res = await (early ?? fetch(url));
   if (!res.ok) throw new Error(`API ${res.status} for ${path}`);
   return (await res.json()) as T;
 }

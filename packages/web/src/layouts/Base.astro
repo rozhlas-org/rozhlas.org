@@ -5,7 +5,15 @@
 // Social scrapers don't run JS, so the SEO/OG meta below is the static baseline
 // for every shared link (app.ts refreshes title/canonical/og:url client-side per
 // view; per-show OG cards would need pre-rendering — a future step).
+import "@fontsource-variable/saira/index.css";
+import "@fontsource/saira-condensed/600.css";
+import "@fontsource/saira-condensed/700.css";
+import "@fontsource/saira-condensed/800.css";
+import "@fontsource/saira-condensed/900.css";
+import "@fontsource/space-mono/400.css";
+import "@fontsource/space-mono/700.css";
 import "../styles/styles.css";
+import { API_BASE } from "../scripts/api.ts";
 
 interface Props {
   title?: string;
@@ -63,6 +71,8 @@ const jsonLd = {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="preconnect" href={API_BASE} crossorigin />
+    <link rel="preconnect" href="https://ipfs.rozhlas.org" />
     <title>{fullTitle}</title>
     <meta name="description" content={desc} />
     <link rel="canonical" href={canonical} />
@@ -107,6 +117,23 @@ const jsonLd = {
         } catch (e) {}
       })();
     </script>
+    {/* Start this page's API requests now rather than after the JS bundle has loaded;
+        api.ts takes the responses over by URL. After the script above, which cleans the URL. */}
+    <script is:inline define:vars={{ api: API_BASE }}>
+      (function () {
+        var show = location.pathname.match(/^\/show\/([^/]+)\/?$/);
+        var paths = [];
+        if (show) paths = ["/api/shows/" + show[1]];
+        else if (location.pathname === "/" && !location.search)
+          paths = ["/api/shows?sort=added&page=1", "/api/selections", "/api/recommendations?limit=5"];
+        window.earlyFetches = {};
+        paths.forEach(function (path) {
+          var res = fetch(api + path);
+          res.catch(function () {}); // api.ts handles the failure
+          window.earlyFetches[api + path] = res;
+        });
+      })();
+    </script>
     <meta name="robots" content="index, follow" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -135,12 +162,6 @@ const jsonLd = {
     <meta name="twitter:description" content={desc} />
     <meta name="twitter:image" content={ogImage} />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700;800;900&family=Saira:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap"
-      rel="stylesheet"
-    />
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
   </head>
   <body class="has-player">
