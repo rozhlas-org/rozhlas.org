@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import type { Child } from "hono/jsx";
+import { countOf, countShows, formatCount } from "../../../web/src/scripts/format.ts";
 import {
   adminListCategoryGroups,
   adminGetCategoryGroup,
@@ -10,290 +12,177 @@ import {
   adminSetGroupProgrammes,
   adminSetCategoryGroupThumbnail,
   listProgrammes,
-  streamUrl,
+  type CategoryGroupRow,
 } from "../queries.ts";
-import { ipfs } from "@rozhlas/ipfs";
-import { thumbnailFromBuffer, discardTemp } from "@rozhlas/media";
-import { createLogger } from "@rozhlas/core";
+import { dots } from "./format.ts";
+import { back, Control, Cover, DeleteForm, Empty, Icon, Move, page, PageHead, SITE_URL, State } from "./layout.tsx";
+import { applyThumbnail, ThumbnailField, thumbnailUrl } from "./thumbnail.tsx";
 
-const log = createLogger("admin:category-groups");
+// Admin CRUD for category groups (the "Kategorie" tiles on the public site), at
+// /admin/category-groups. A group = name/description/picture + a checkbox set of programmes
+// (shows.show_name). Mutations are POST → redirect.
 
-// Admin CRUD for category groups (frontend "Kategorie" tiles). Server-rendered (Hono JSX),
-// behind the /admin session guard, at /admin/category-groups. Mutations POST → redirect (PRG).
-// A group = name/description/thumbnail + a checkbox set of programmes (shows.show_name).
+const ROOT = "/admin/category-groups";
 
-const MAX_THUMB_BYTES = 8 * 1024 * 1024;
-
-const CSS = `
-:root{--ink:#111;--cyan:#00aeef;--magenta:#ec008c;--yellow:#ffe000;--muted:#6b6b66;--line:#e1e0da;--paper:#fff}
-*{box-sizing:border-box}
-body{margin:0;font-family:Saira,system-ui,sans-serif;color:var(--ink);background:#f6f6f3}
-a{color:var(--ink)}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:18px 28px;background:var(--paper);border-bottom:3px solid var(--ink)}
-.topbar h1{font-family:Saira Condensed,system-ui,sans-serif;font-weight:900;text-transform:uppercase;font-size:26px;margin:0}
-.accent{color:var(--cyan)}
-.topbar nav{display:flex;gap:18px;font-family:Space Mono,monospace;font-size:12px;text-transform:uppercase;letter-spacing:1px}
-.topbar nav a{color:var(--muted)} .topbar nav a:hover{color:var(--ink)} .logout{color:var(--magenta)!important}
-main{max-width:1000px;margin:0 auto;padding:28px}
-h2{font-family:Saira Condensed,system-ui,sans-serif;font-weight:800;text-transform:uppercase;font-size:22px;margin:0 0 14px;border-bottom:2px solid var(--ink);padding-bottom:6px}
-.flash{background:#fff3f8;border:2px solid var(--magenta);padding:10px 14px;font-weight:600;margin:0 0 20px}
-.warn{background:#fffbe6;border:2px solid var(--yellow);padding:8px 12px;margin:0 0 16px;font-size:13px}
-table{width:100%;border-collapse:collapse;background:var(--paper);border:2px solid var(--ink);font-size:14px}
-th,td{text-align:left;padding:9px 11px;border-bottom:1px solid var(--line);vertical-align:middle}
-th{font-family:Space Mono,monospace;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);background:#fafaf8}
-.badge{font-family:Space Mono,monospace;font-size:11px;text-transform:uppercase;padding:2px 7px;border:1px solid var(--ink);display:inline-block}
-.badge--ok{background:var(--cyan)} .badge--off{background:var(--line)}
-.btn{font-family:Saira Condensed,system-ui,sans-serif;font-weight:800;text-transform:uppercase;letter-spacing:.5px;font-size:13px;padding:7px 12px;background:var(--ink);color:#fff;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--cyan);cursor:pointer;text-decoration:none;display:inline-block}
-.btn:hover{transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--cyan)}
-.btn--ghost{background:var(--paper);color:var(--ink);box-shadow:none}
-.btn--danger{box-shadow:3px 3px 0 var(--magenta)}
-.btn--sm{font-size:11px;padding:4px 8px;box-shadow:2px 2px 0 var(--cyan)}
-.iconbtn{font-family:Space Mono,monospace;font-size:13px;padding:3px 8px;background:var(--paper);border:2px solid var(--ink);cursor:pointer}
-.iconbtn:disabled{opacity:.3;cursor:default}
-form.inline{display:inline}
-label{display:block;font-family:Space Mono,monospace;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin:14px 0 4px}
-input[type=text],input[type=url],textarea{width:100%;padding:9px;border:2px solid var(--ink);font-size:15px;font-family:inherit;background:var(--paper)}
-textarea{min-height:72px}
-.check{display:flex;align-items:center;gap:8px;margin:16px 0}
-.check input{width:auto}
-.muted{color:var(--muted);font-size:12px}
-.thumb{width:160px;height:100px;object-fit:cover;border:2px solid var(--ink);background:repeating-linear-gradient(45deg,#ecebe6,#ecebe6 10px,#e1e0da 10px,#e1e0da 20px)}
-.card{background:var(--paper);border:2px solid var(--ink);padding:18px;margin-bottom:22px}
-.empty{color:var(--muted);font-style:italic}
-.hint{font-family:Space Mono,monospace;font-size:11px;color:var(--muted);margin-top:4px}
-.picker{columns:2;column-gap:24px;margin-top:8px}
-@media(max-width:680px){.picker{columns:1}}
-.picker label{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-family:inherit;font-size:14px;text-transform:none;letter-spacing:0;color:var(--ink);break-inside:avoid}
-.picker label input{width:auto}
-.picker .n{color:var(--muted);font-size:12px}
-`;
-
-function Layout({ title, children }: { title: string; children: unknown }) {
-  return (
-    <html lang="cs">
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>{title} — admin</title>
-        <style dangerouslySetInnerHTML={{ __html: CSS }} />
-      </head>
-      <body>
-        <header class="topbar">
-          <h1>
-            rozhlas<span class="accent">.org</span> · Kategorie
-          </h1>
-          <nav>
-            <a href="/admin">Přehled</a>
-            <a href="/admin/selections">Výběry</a>
-            <a href="/admin/recommendations">Doporučení</a>
-            <a href="/admin/category-groups">Kategorie</a>
-            <a href="/admin/jobs">Fronty</a>
-            <a class="logout" href="/admin/logout">Odhlásit</a>
-          </nav>
-        </header>
-        <main>{children as never}</main>
-      </body>
-    </html>
-  );
-}
-
-const doc = (node: unknown): string => "<!doctype html>" + (node as { toString(): string }).toString();
+const countProgrammes = (n: number) => countOf(n, "rubrika", "rubriky", "rubrik");
 
 // ---- pages ----
 
-function ListPage({ rows, flash }: { rows: Awaited<ReturnType<typeof adminListCategoryGroups>>; flash?: string }) {
+function DeleteGroup({ grp, iconOnly }: { grp: CategoryGroupRow; iconOnly?: boolean }) {
   return (
-    <Layout title="Kategorie">
-      <h2>Kategorie</h2>
-      {flash ? <p class="flash">{flash}</p> : null}
-      <p>
-        <a class="btn" href="/admin/category-groups/new">
-          + Nová kategorie
-        </a>
-      </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Název</th>
-            <th>Pořadů</th>
-            <th>Kategorií</th>
-            <th>Stav</th>
-            <th>Pořadí</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((g, i) => (
-            <tr id={`grp-${g.id}`}>
-              <td>
-                <a href={`/admin/category-groups/${g.id}`}>{g.title}</a>
-                <div class="muted">/kategorie/{g.slug}</div>
-                {g.published && g.showCount === 0 ? (
-                  <div class="muted" style="color:var(--magenta)">⚠ Teď nemá žádné pořady — na webu se nezobrazí.</div>
-                ) : null}
-              </td>
-              <td>{g.showCount}</td>
-              <td>{g.programmeCount}</td>
-              <td>{g.published ? <span class="badge badge--ok">publikováno</span> : <span class="badge badge--off">koncept</span>}</td>
-              <td style="white-space:nowrap">
-                <form class="inline" method="post" action={`/admin/category-groups/${g.id}/reorder`}>
-                  <input type="hidden" name="dir" value="-1" />
-                  <button class="iconbtn" type="submit" disabled={i === 0}>↑</button>
-                </form>{" "}
-                <form class="inline" method="post" action={`/admin/category-groups/${g.id}/reorder`}>
-                  <input type="hidden" name="dir" value="1" />
-                  <button class="iconbtn" type="submit" disabled={i === rows.length - 1}>↓</button>
-                </form>
-              </td>
-              <td style="white-space:nowrap">
-                <a class="btn btn--ghost btn--sm" href={`/admin/category-groups/${g.id}`}>Upravit</a>{" "}
-                <form class="inline" method="post" action={`/admin/category-groups/${g.id}/delete`} onsubmit="return confirm('Smazat kategorii?')">
-                  <button class="btn btn--danger btn--sm" type="submit">Smazat</button>
-                </form>
-              </td>
-            </tr>
-          ))}
-          {rows.length === 0 ? (
-            <tr>
-              <td colspan={6} class="empty">Zatím žádné kategorie.</td>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
-    </Layout>
+    <DeleteForm
+      action={`${ROOT}/${grp.id}/delete`}
+      label="Smazat kategorii"
+      question={`Smazat kategorii „${grp.title}“?`}
+      consequence="Zmizí dlaždice na webu i výběr rubrik. Pořady v nich zůstanou."
+      iconOnly={iconOnly}
+    />
   );
 }
 
-type GroupRow = NonNullable<Awaited<ReturnType<typeof adminGetCategoryGroup>>>;
+function ListPage({ rows }: { rows: Awaited<ReturnType<typeof adminListCategoryGroups>> }) {
+  return (
+    <>
+      <PageHead title="Kategorie" lead="Dlaždice na webu, každá spojuje několik rubrik. Na webu jsou v tomhle pořadí.">
+        {rows.length ? (
+          <a class="btn btn--l btn--strong" href={`${ROOT}/new`}>
+            <Icon name="plus" cls="icon--s" />
+            Nová kategorie
+          </a>
+        ) : null}
+      </PageHead>
+      <div id="list" data-live>
+        {rows.length ? (
+          <ul class="rows">
+            {rows.map((g, i) => (
+              <li class="row" id={`grp-${g.id}`}>
+                <Cover url={g.artworkUrl} />
+                <div class="row__text">
+                  <a class="row__link" href={`${ROOT}/${g.id}`}>
+                    {g.title}
+                  </a>
+                  <p class="row__meta">{dots([countShows(g.showCount), countProgrammes(g.programmeCount), `/kategorie/${g.slug}`])}</p>
+                </div>
+                <div class="row__end">
+                  <State published={g.published} problem={g.published && !g.showCount ? "Bez pořadů" : null} />
+                  <Move action={`${ROOT}/${g.id}/reorder`} id={`grp-${g.id}`} what={g.title} first={i === 0} last={i === rows.length - 1} />
+                  <DeleteGroup grp={g} iconOnly />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Empty title="Zatím žádné kategorie" text="Kategorie spojí několik rubrik do jedné dlaždice, třeba všechny pohádky." action={{ href: `${ROOT}/new`, label: "Založit kategorii" }} />
+        )}
+      </div>
+    </>
+  );
+}
+
 type Programmes = Awaited<ReturnType<typeof listProgrammes>>;
 
-function EditPage({
-  grp,
-  thumb,
-  programmes,
-  selected,
-  flash,
-}: {
-  grp: GroupRow;
-  thumb: string | null;
-  programmes: Programmes;
-  selected: Set<string>;
-  flash?: string;
-}) {
-  const canPublish = selected.size > 0;
+function EditPage({ grp, programmes, selected }: { grp: CategoryGroupRow; programmes: Programmes; selected: Set<string> }) {
+  const named = programmes.flatMap((p) => (p.programme ? [{ name: p.programme, count: p.count }] : []));
+  // The picked ones first, both parts by size.
+  const ordered = [...named.filter((p) => selected.has(p.name)), ...named.filter((p) => !selected.has(p.name))];
+  const shows = named.reduce((n, p) => n + (selected.has(p.name) ? p.count : 0), 0);
+  const canPublish = selected.size > 0 || grp.published;
   return (
-    <Layout title={grp.title}>
-      <p class="muted">
-        <a href="/admin/category-groups">← Kategorie</a>
-      </p>
-      <h2>Upravit kategorii</h2>
-      {flash ? <p class="flash">{flash}</p> : null}
-      <div class="card">
-        <form method="post" action={`/admin/category-groups/${grp.id}`} enctype="multipart/form-data">
-          <label>Název</label>
-          <input type="text" name="title" value={grp.title} required maxlength={120} />
-          <label>Popis</label>
-          <textarea name="description">{grp.description ?? ""}</textarea>
-
-          <label>Náhledový obrázek (URL nebo nahrát)</label>
-          <input type="url" name="thumbnailUrl" value={grp.thumbnailUrl ?? ""} placeholder="https://… (jinak se zobrazí šrafovaná výplň)" />
-          <input type="file" name="thumbnailFile" accept="image/*" style="border:none;padding:8px 0" />
-          {thumb ? (
-            <div style="margin-top:10px">
-              <img class="thumb" src={thumb} alt="" />
-              <div class="hint">{grp.thumbnailCid ? "nahraný (IPFS)" : grp.thumbnailUrl ? "z URL" : ""}</div>
-              <label class="check" style="margin-top:6px">
-                <input type="checkbox" name="removeThumbnail" value="1" /> Odebrat obrázek
+    <>
+      <PageHead
+        title={grp.title}
+        to={{ href: ROOT, label: "Kategorie" }}
+        lead={
+          <span class="page-head__state">
+            <State published={grp.published} problem={grp.published && !shows ? "Bez pořadů" : null} />
+            {`/kategorie/${grp.slug}`}
+          </span>
+        }
+      >
+        {grp.published && shows ? (
+          <a class="btn" href={`${SITE_URL}/kategorie/${grp.slug}`} target="_blank" rel="noopener">
+            Kategorie na webu
+            <Icon name="external" cls="icon--s" />
+          </a>
+        ) : null}
+      </PageHead>
+      <form method="post" action={`${ROOT}/${grp.id}`} enctype="multipart/form-data">
+        <div class="editor">
+          <div class="editor__side form">
+            <Control label="Název" id="title">
+              <input class="input" type="text" id="title" name="title" value={grp.title} required maxlength={120} autocomplete="off" />
+            </Control>
+            <Control label="Popis" id="description" hint="Nepovinný, na webu je pod názvem.">
+              <textarea class="input" id="description" name="description" rows={3} aria-describedby="description-hint">
+                {grp.description ?? ""}
+              </textarea>
+            </Control>
+            <ThumbnailField current={grp} shown={thumbnailUrl(grp)} automatic="Bez obrázku je na dlaždici jen stupnice z loga." />
+            <div>
+              <label class="check">
+                <input type="checkbox" id="published" name="published" value="1" checked={grp.published} disabled={!canPublish} />
+                Zobrazit na webu
               </label>
+              {canPublish ? null : (
+                <p class="hint" id="published-hint">
+                  Půjde to, až vyberete aspoň jednu rubriku.
+                </p>
+              )}
             </div>
-          ) : null}
-
-          <label style="margin-top:18px">Pořady v kategorii</label>
-          <input type="text" id="prog-filter" placeholder="Filtrovat pořady…" autocomplete="off" />
-          <div class="picker" id="prog-picker">
-            {programmes.map((p) => (
-              <label data-name={(p.programme ?? "").toLowerCase()}>
-                <input type="checkbox" name="programme" value={p.programme ?? ""} checked={selected.has(p.programme ?? "")} />
-                <span>{p.programme}</span> <span class="n">({p.count})</span>
-              </label>
-            ))}
           </div>
-
-          <div class="check">
-            <input type="checkbox" id="published" name="published" value="1" checked={grp.published} disabled={!canPublish && !grp.published} />
-            <label for="published" style="margin:0">Publikovat kategorii</label>
-          </div>
-          {selected.size === 0 ? <p class="hint">Vyber alespoň jeden pořad, než kategorii publikuješ.</p> : null}
-
-          <p style="margin-top:16px">
-            <button class="btn" type="submit">Uložit</button>{" "}
-            <a class="btn btn--ghost" href={`/kategorie/${grp.slug}`} target="_blank" rel="noopener">Náhled na webu</a>
-          </p>
-        </form>
+          <fieldset class="editor__main picks" id="picks">
+            <legend>Rubriky</legend>
+            <p class="picks__sum" id="picks-sum" role="status">
+              {dots([`Vybráno ${countProgrammes(selected.size)}`, countShows(shows)])}
+            </p>
+            <label class="field field--s picks__filter" hidden>
+              <Icon name="search" cls="icon--s" />
+              <input type="search" id="picks-filter" placeholder="Filtrovat rubriky" aria-label="Filtrovat rubriky" autocomplete="off" />
+            </label>
+            <ul class="picks__list">
+              {ordered.map((p) => (
+                <li>
+                  <label class="check">
+                    <input type="checkbox" name="programme" value={p.name} checked={selected.has(p.name)} data-shows={String(p.count)} />
+                    <span>{p.name}</span>
+                    <span class="muted">{formatCount(p.count)}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <p class="muted" id="picks-none" hidden>
+              Taková rubrika v archivu není.
+            </p>
+          </fieldset>
+        </div>
+        <div class="save-bar">
+          <button class="btn btn--l btn--strong">Uložit</button>
+        </div>
+      </form>
+      <div class="apart">
+        <DeleteGroup grp={grp} />
       </div>
-      <script
-        dangerouslySetInnerHTML={{
-          __html: `(function(){var f=document.getElementById('prog-filter'),p=document.getElementById('prog-picker');if(!f||!p)return;f.addEventListener('input',function(){var q=f.value.trim().toLowerCase();p.querySelectorAll('label[data-name]').forEach(function(l){l.style.display=(!q||l.getAttribute('data-name').indexOf(q)>=0)?'':'none';});});})();`,
-        }}
-      />
-    </Layout>
+    </>
   );
 }
 
-function NewPage({ flash }: { flash?: string }) {
+function NewPage() {
   return (
-    <Layout title="Nová kategorie">
-      <p class="muted">
-        <a href="/admin/category-groups">← Kategorie</a>
-      </p>
-      <h2>Nová kategorie</h2>
-      {flash ? <p class="flash">{flash}</p> : null}
-      <div class="card">
-        <form method="post" action="/admin/category-groups">
-          <label>Název</label>
-          <input type="text" name="title" required maxlength={120} autofocus />
-          <p class="hint">Pořady a obrázek přidáš po vytvoření.</p>
-          <p style="margin-top:14px"><button class="btn" type="submit">Vytvořit</button></p>
-        </form>
-      </div>
-    </Layout>
+    <div class="narrow">
+      <PageHead title="Nová kategorie" to={{ href: ROOT, label: "Kategorie" }} lead="Rubriky a obrázek k ní přidáte, až bude založená." />
+      <form class="form" method="post" action={ROOT}>
+        <Control label="Název" id="title">
+          <input class="input" type="text" id="title" name="title" required maxlength={120} autocomplete="off" />
+        </Control>
+        <div class="form__end">
+          <button class="btn btn--l btn--strong">Založit kategorii</button>
+        </div>
+      </form>
+    </div>
   );
 }
 
-// ---- thumbnail (mirror of the selections handler) ----
-async function applyThumbnail(
-  id: number,
-  body: Record<string, unknown>,
-  current: { thumbnailUrl: string | null; thumbnailCid: string | null },
-): Promise<string | null> {
-  if (body.removeThumbnail === "1" || body.removeThumbnail === "on") {
-    await adminSetCategoryGroupThumbnail(id, { thumbnailCid: null, thumbnailUrl: null });
-    return null;
-  }
-  const file = body.thumbnailFile;
-  if (file instanceof File && file.size > 0) {
-    if (file.size > MAX_THUMB_BYTES) return "Obrázek je příliš velký (max 8 MB).";
-    try {
-      const buf = Buffer.from(await file.arrayBuffer());
-      const thumb = await thumbnailFromBuffer(buf, `cg-${id}`);
-      try {
-        const { cid } = await ipfs.addFile(thumb.path);
-        await adminSetCategoryGroupThumbnail(id, { thumbnailCid: cid, thumbnailUrl: null });
-      } finally {
-        await discardTemp(thumb.path);
-      }
-    } catch (err) {
-      log.error("thumbnail upload failed", { id, err: String(err) });
-      return "Nahrání náhledu selhalo.";
-    }
-    return null;
-  }
-  const url = typeof body.thumbnailUrl === "string" && body.thumbnailUrl.trim() ? body.thumbnailUrl.trim() : null;
-  if (url !== current.thumbnailUrl || (url && current.thumbnailCid)) {
-    await adminSetCategoryGroupThumbnail(id, { thumbnailCid: null, thumbnailUrl: url });
-  }
-  return null;
-}
+// ---- routes ----
 
 function checkedProgrammes(body: Record<string, unknown>): string[] {
   const v = body.programme;
@@ -301,83 +190,55 @@ function checkedProgrammes(body: Record<string, unknown>): string[] {
   return arr.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
 }
 
-// ---- routes ----
+const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 export const adminCategoryGroups = new Hono();
 
-adminCategoryGroups.use("*", async (c, next) => {
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-    const origin = c.req.header("origin") || c.req.header("referer") || "";
-    const host = c.req.header("host") || "";
-    if (origin) {
-      try {
-        if (new URL(origin).host !== host) return c.text("bad origin", 403);
-      } catch {
-        return c.text("bad origin", 403);
-      }
-    }
-  }
-  return next();
-});
+const show = (c: Context, title: string, body: Child) => page(c, { title, section: "categories" }, body);
 
-const back = (c: Context, url: string) => c.redirect(url, 302);
+adminCategoryGroups.get("/", async (c) => show(c, "Kategorie", <ListPage rows={await adminListCategoryGroups()} />));
 
-adminCategoryGroups.get("/", async (c) =>
-  c.html(doc(<ListPage rows={await adminListCategoryGroups()} flash={c.req.query("flash")} />)),
-);
-
-adminCategoryGroups.get("/new", (c) => c.html(doc(<NewPage flash={c.req.query("flash")} />)));
+adminCategoryGroups.get("/new", (c) => show(c, "Nová kategorie", <NewPage />));
 
 adminCategoryGroups.post("/", async (c) => {
-  const body = await c.req.parseBody();
-  const title = typeof body.title === "string" ? body.title.trim() : "";
-  if (!title) return back(c, "/admin/category-groups/new");
+  const title = text((await c.req.parseBody()).title);
+  if (!title) return back(c, `${ROOT}/new`);
   const id = await adminCreateCategoryGroup({ title, description: null, thumbnailUrl: null, published: false });
-  return back(c, `/admin/category-groups/${id}`);
+  return back(c, `${ROOT}/${id}`, { flash: "Kategorie je založená" });
 });
 
-async function renderEdit(c: Context, id: number, flash?: string) {
-  const grp = await adminGetCategoryGroup(id);
-  if (!grp) return c.redirect("/admin/category-groups", 302);
-  const programmes = await listProgrammes();
-  const selected = new Set(await adminGetGroupProgrammes(id));
-  const thumb = streamUrl(grp.thumbnailCid) ?? grp.thumbnailUrl ?? null;
-  return c.html(doc(<EditPage grp={grp} thumb={thumb} programmes={programmes} selected={selected} flash={flash} />));
-}
-
-adminCategoryGroups.get("/:id", (c) => renderEdit(c, Number(c.req.param("id")), c.req.query("flash")));
+adminCategoryGroups.get("/:id", async (c) => {
+  const grp = await adminGetCategoryGroup(Number(c.req.param("id")));
+  if (!grp) return back(c, ROOT);
+  const selected = new Set(await adminGetGroupProgrammes(grp.id));
+  return show(c, grp.title, <EditPage grp={grp} programmes={await listProgrammes()} selected={selected} />);
+});
 
 adminCategoryGroups.post("/:id", async (c) => {
   const id = Number(c.req.param("id"));
   const grp = await adminGetCategoryGroup(id);
-  if (!grp) return back(c, "/admin/category-groups");
+  if (!grp) return back(c, ROOT);
   const body = await c.req.parseBody({ all: true });
-  const title = typeof body.title === "string" ? body.title.trim() : "";
-  if (!title) return back(c, `/admin/category-groups/${id}`);
+  const title = text(body.title);
+  if (!title) return back(c, `${ROOT}/${id}`, { error: "Kategorie musí mít název. Nic se neuložilo." });
   const programmes = checkedProgrammes(body);
   await adminSetGroupProgrammes(id, programmes);
-  const wantPublished = body.published === "1" || body.published === "on";
-  if (wantPublished && programmes.length === 0) {
-    await adminUpdateCategoryGroup(id, { title, description: descOf(body), thumbnailUrl: grp.thumbnailUrl, published: false });
-    const err = await applyThumbnail(id, body, { thumbnailUrl: grp.thumbnailUrl, thumbnailCid: grp.thumbnailCid });
-    return back(c, `/admin/category-groups/${id}?flash=${encodeURIComponent(err ?? "Vyber alespoň jeden pořad, než kategorii publikuješ.")}`);
-  }
-  await adminUpdateCategoryGroup(id, { title, description: descOf(body), thumbnailUrl: grp.thumbnailUrl, published: wantPublished });
-  const err = await applyThumbnail(id, body, { thumbnailUrl: grp.thumbnailUrl, thumbnailCid: grp.thumbnailCid });
-  return back(c, err ? `/admin/category-groups/${id}?flash=${encodeURIComponent(err)}` : `/admin/category-groups/${id}`);
+  const wanted = body.published === "1" || body.published === "on";
+  const tooSoon = wanted && !programmes.length;
+  await adminUpdateCategoryGroup(id, { title, description: text(body.description) || null, thumbnailUrl: grp.thumbnailUrl, published: wanted && !tooSoon });
+  const error =
+    (await applyThumbnail(`cg-${id}`, body, grp, (t) => adminSetCategoryGroupThumbnail(id, t))) ??
+    (tooSoon ? "Kategorie zatím nejde zveřejnit, nemá žádné rubriky. Ostatní změny jsou uložené." : undefined);
+  return back(c, `${ROOT}/${id}`, error ? { error } : { flash: "Uloženo" });
 });
-
-const descOf = (body: Record<string, unknown>): string | null =>
-  typeof body.description === "string" && body.description.trim() ? body.description.trim() : null;
 
 adminCategoryGroups.post("/:id/delete", async (c) => {
   await adminDeleteCategoryGroup(Number(c.req.param("id")));
-  return back(c, "/admin/category-groups");
+  return back(c, ROOT, { flash: "Kategorie je smazaná" });
 });
 
 adminCategoryGroups.post("/:id/reorder", async (c) => {
   const id = Number(c.req.param("id"));
-  const dir = (await c.req.parseBody()).dir === "1" ? 1 : -1;
-  await adminReorderCategoryGroup(id, dir);
-  return back(c, `/admin/category-groups#grp-${id}`);
+  await adminReorderCategoryGroup(id, (await c.req.parseBody()).dir === "1" ? 1 : -1);
+  return back(c, `${ROOT}#grp-${id}`);
 });

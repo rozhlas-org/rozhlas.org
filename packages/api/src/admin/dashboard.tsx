@@ -1,266 +1,353 @@
 import { Hono } from "hono";
 import { config } from "@rozhlas/core";
-import {
-  dashboardData,
-  type DashboardData,
-  type CatalogStats,
-} from "./stats.ts";
+import { formatCount, plural, splitTitle } from "../../../web/src/scripts/format.ts";
+import { ago, clock, countRecordings, countRuns, dayTime, dots, evenSchedule, formatBytes, fullTime, percent, pragueHour, splitSource, took } from "./format.ts";
+import { Cover, Icon, page, showUrl, Time } from "./layout.tsx";
+import { QUEUE_LABELS } from "./queues.ts";
+import { dashboardData, RECENT_MS, type CatalogStats, type DashboardData, type QueueStat, type RunRow, type SourceStat } from "./stats.ts";
 
-// Operator dashboard at /admin — catalog + pipeline + run stats. Server-rendered,
-// self-contained styling (it's not part of the public Pages site). Auto-refreshes.
+// The overview at /admin: is everything running, what came in lately, what the archive holds.
+// client.ts keeps it fresh while it's open.
 
-function fmtBytes(n: number | null): string {
-  if (!n) return "0 B";
-  const u = ["B", "KB", "MB", "GB", "TB"];
-  let i = 0;
-  let v = n;
-  while (v >= 1024 && i < u.length - 1) {
-    v /= 1024;
-    i++;
+const REFRESH_SEC = 30;
+/** The sources take turns through the day; an hour without a run means nobody is running them. */
+const SILENCE_MS = 3_600_000;
+
+const queueUrl = (name: string, status?: string) => `/admin/jobs/queue/${name}${status ? `?status=${status}` : ""}`;
+const sourceName = (r: { sourceKey: string; title: string | null }) => splitSource(r.title ?? r.sourceKey).name;
+const jobsFailed = (n: number) => `${plural(n, "selhala", "selhaly", "selhalo")} ${formatCount(n)} ${plural(n, "úloha", "úlohy", "úloh")}`;
+
+// ---- is everything running ----
+
+interface Problem {
+  text: string;
+  link?: { href: string; label: string };
+}
+
+function findProblems(d: DashboardData, now: Date): Problem[] {
+  const out: Problem[] = [];
+  if (!d.lastRunAt || now.getTime() - d.lastRunAt.getTime() > SILENCE_MS)
+    out.push({ text: d.lastRunAt ? `Zdroje se neprocházejí, naposledy ${dayTime(d.lastRunAt, now)}. Worker nejspíš neběží.` : "Zdroje se ještě nikdy neprocházely." });
+  const failed = d.runs.filter((r) => r.status === "error");
+  if (failed.length) {
+    const names = [...new Set(failed.map(sourceName))];
+    out.push({
+      text: `Chybou ${plural(failed.length, "skončil", "skončily", "skončilo")} ${countRuns(failed.length)}: ${names.slice(0, 3).join(", ")}${names.length > 3 ? " a další" : ""}.`,
+      link: { href: "#behy", label: "Zobrazit běhy" },
+    });
   }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
+  for (const q of d.queues) if (q.failedLately) out.push({ text: `${QUEUE_LABELS[q.name]}: ${jobsFailed(q.failedLately)}.`, link: { href: queueUrl(q.name, "failed"), label: "Zobrazit úlohy" } });
+  return out;
 }
 
-function fmtDateTime(d: Date | string | null): string {
-  if (!d) return "—";
-  const date = typeof d === "string" ? new Date(d) : d;
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("cs-CZ", { dateStyle: "short", timeStyle: "short" });
-}
-
-function relTime(d: Date | string | null): string {
-  if (!d) return "nikdy";
-  const date = typeof d === "string" ? new Date(d) : d;
-  const s = Math.floor((Date.now() - date.getTime()) / 1000);
-  if (s < 60) return `před ${s}s`;
-  if (s < 3600) return `před ${Math.floor(s / 60)} min`;
-  if (s < 86400) return `před ${Math.floor(s / 3600)} h`;
-  return `před ${Math.floor(s / 86400)} d`;
-}
-
-function pct(part: number, total: number): string {
-  if (!total) return "0%";
-  return `${Math.round((part / total) * 100)}%`;
-}
-
-function Card({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
+function Health({ d, now }: { d: DashboardData; now: Date }) {
+  const problems = findProblems(d, now);
+  const n = problems.length;
+  const fresh = d.runs.reduce((sum, r) => sum + r.succeeded, 0);
   return (
-    <div class="card">
-      <div class="card__label">{label}</div>
-      <div class="card__value">{value}</div>
-      {sub ? <div class="card__sub">{sub}</div> : null}
-    </div>
+    <section id="health" data-live>
+      <h1>{n ? `${n} ${plural(n, "věc", "věci", "věcí")} k prověření` : "Všechno běží"}</h1>
+      <p class="lead">
+        Za 24 hodin {plural(d.runs.length, "proběhl", "proběhly", "proběhlo")} {countRuns(d.runs.length)} a {plural(fresh, "přibyla", "přibyly", "přibylo")} {countRecordings(fresh)}.
+        {d.lastRunAt ? ` Poslední běh ${ago(d.lastRunAt, now)}.` : ""}
+      </p>
+      {n ? (
+        <ul class="problems">
+          {problems.map((p) => (
+            <li>
+              <Icon name="warning" />
+              <p>
+                {p.text} {p.link ? <a href={p.link.href}>{p.link.label}</a> : null}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {d.runs.length ? <RunScale runs={d.runs} now={now} /> : null}
+    </section>
   );
 }
 
-function Cards({ c }: { c: CatalogStats }) {
+const newCount = (n: number) => `${formatCount(n)} ${plural(n, "nová", "nové", "nových")}`;
+
+/** The last 24 hours on the tuning scale: a tick for every run, the needle is now. Long ticks
+ *  brought something or failed; those are also in the list of runs below. */
+function RunScale({ runs, now }: { runs: RunRow[]; now: Date }) {
+  const start = now.getTime() - RECENT_MS;
+  const x = (at: number) => `${(((at - start) / RECENT_MS) * 100).toFixed(2)}%`;
+  const hours = Array.from({ length: 24 }, (_, i) => (Math.floor(now.getTime() / 3_600_000) - i) * 3_600_000).filter((t) => t > start);
+  // Every sixth hour has a label, unless it would run into the edge or into "teď".
+  const labels = hours.filter((t) => pragueHour(t) % 6 === 0 && (t - start) / RECENT_MS > 0.06 && (t - start) / RECENT_MS < 0.87);
+  const kind = (r: RunRow) => (r.status === "error" ? "failed" : r.succeeded ? "news" : "quiet");
+  const top = { failed: 0, news: 12, quiet: 34 };
+  const tip = (r: RunRow) => `${clock(r.startedAt)} ${sourceName(r)}: ${r.status === "error" ? "chyba" : newCount(r.succeeded)}`;
   return (
-    <div class="cards">
-      <Card label="Pořady" value={c.shows} sub={`${c.showsStreamable} s přehratelným audiem`} />
-      <Card label="Přehratelné" value={c.audioStreamable} sub={`${pct(c.audioStreamable, c.audioTotal)} z ${c.audioTotal} stop`} />
-      <Card label="Připnuto (IPFS)" value={c.audioPinned} sub={`${c.audioPending} čeká na stažení`} />
-      <Card label="Úložiště" value={fmtBytes(c.storageBytes)} sub="připnuté audio" />
-      <Card label="Programy" value={c.programmes} sub={`${c.people} osob`} />
-      <Card label="Embeddings" value={c.embedded} sub={`${pct(c.embedded, c.shows)} pro omnisearch`} />
-    </div>
+    <figure class="runs">
+      <div class="runs__plot">
+        <svg role="img" aria-label={`Běhy za posledních 24 hodin: ${countRuns(runs.length)}, z toho ${runs.filter((r) => kind(r) === "news").length} s novinkami a ${runs.filter((r) => kind(r) === "failed").length} s chybou.`}>
+          {hours.map((t) => (
+            <line x1={x(t)} x2={x(t)} y1="50" y2={pragueHour(t) % 6 ? "54" : "58"} />
+          ))}
+          {/* the quiet ones first, so that nothing covers the rest */}
+          {[...runs]
+            .sort((a, b) => top[kind(b)] - top[kind(a)])
+            .map((r) => (
+              <line class={`runs__${kind(r)}`} x1={x(r.startedAt.getTime())} x2={x(r.startedAt.getTime())} y1={String(top[kind(r)])} y2="46" data-tip={kind(r) === "quiet" ? undefined : tip(r)} />
+            ))}
+        </svg>
+        <span class="runs__needle"></span>
+        <p class="runs__tip" hidden></p>
+      </div>
+      <div class="runs__labels" aria-hidden="true">
+        {labels.map((t) => (
+          <span style={`left:${x(t)}`}>{clock(t)}</span>
+        ))}
+        <span class="runs__now">teď</span>
+      </div>
+      <figcaption>Každá čárka je jeden běh. Vysoké přinesly něco nového, červené skončily chybou.</figcaption>
+    </figure>
   );
 }
 
-function RunsTable({ data }: { data: DashboardData }) {
-  if (!data.runs.length) return <p class="empty">Zatím žádné běhy scraperu.</p>;
+// ---- what came in lately ----
+
+function RunItem({ r, now }: { r: RunRow; now: Date }) {
+  const failed = r.status === "error";
   return (
-    <table>
-      <thead>
-        <tr><th>Zdroj</th><th>Začátek</th><th>Trvání</th><th>Stav</th><th>Nalezeno</th><th>Nové (diff)</th><th>Chyba</th></tr>
-      </thead>
-      <tbody>
-        {data.runs.map((r) => {
-          const dur = r.finishedAt
-            ? `${Math.max(0, Math.round((new Date(r.finishedAt).getTime() - new Date(r.startedAt).getTime()) / 1000))}s`
-            : "běží…";
-          return (
+    <li>
+      <div>
+        <strong>{sourceName(r)}</strong>
+        <p>
+          {dots([
+            dayTime(r.startedAt, now),
+            r.finishedAt && `trval ${took(r.startedAt, r.finishedAt)}`,
+            r.finishedAt && !failed && `prošel ${formatCount(r.discovered)} ${plural(r.discovered, "pořad", "pořady", "pořadů")}`,
+          ])}
+        </p>
+        {r.error ? <p class="danger">{r.error}</p> : null}
+      </div>
+      {failed ? (
+        <span class="danger">
+          <Icon name="warning" cls="icon--s" />
+          Chyba
+        </span>
+      ) : (
+        <span>{r.status === "running" ? "Běží" : newCount(r.succeeded)}</span>
+      )}
+    </li>
+  );
+}
+
+function Runs({ runs, now }: { runs: RunRow[]; now: Date }) {
+  const notable = runs.filter((r) => r.succeeded || r.status !== "ok");
+  const quiet = runs.length - notable.length;
+  const [first, rest] = [notable.slice(0, 8), notable.slice(8)];
+  const others = !runs.length ? "Za posledních 24 hodin žádný neproběhl." : notable.length ? `Ostatní běhy (${formatCount(quiet)}) nic nového nepřinesly.` : `Za posledních 24 hodin (${countRuns(quiet)}) nic nového nepřibylo.`;
+  return (
+    <section id="behy" data-live>
+      <h2>Co přinesly běhy</h2>
+      <ul class="list">
+        {first.map((r) => (
+          <RunItem r={r} now={now} />
+        ))}
+      </ul>
+      {rest.length ? (
+        <details>
+          <summary>
+            {plural(rest.length, "Ještě jeden běh", `Další ${rest.length} běhy`, `Dalších ${rest.length} běhů`)}
+          </summary>
+          <ul class="list">
+            {rest.map((r) => (
+              <RunItem r={r} now={now} />
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {quiet || !runs.length ? <p class="muted">{others}</p> : null}
+    </section>
+  );
+}
+
+function QueueItem({ q }: { q: QueueStat }) {
+  const busy = [q.active && `${formatCount(q.active)} běží`, q.waiting && `${formatCount(q.waiting)} čeká`].filter(Boolean).join(", ");
+  const rest = [q.delayed && `${formatCount(q.delayed)} naplánováno`, q.completed && `${formatCount(q.completed)} hotovo`];
+  return (
+    <li>
+      <div>
+        <a class="row__link" href={queueUrl(q.name)}>
+          {QUEUE_LABELS[q.name]}
+        </a>
+        <p>{dots([q.name, ...rest.map((x) => x || null)])}</p>
+      </div>
+      {q.failed ? (
+        <a class="danger" href={queueUrl(q.name, "failed")}>
+          <Icon name="warning" cls="icon--s" />
+          {formatCount(q.failed)} selhalo
+        </a>
+      ) : null}
+      {busy ? <span>{busy}</span> : q.failed ? null : <span class="muted">Klid</span>}
+    </li>
+  );
+}
+
+function Lately({ d, now }: { d: DashboardData; now: Date }) {
+  return (
+    <>
+      <div class="split">
+        <Runs runs={d.runs} now={now} />
+        <section id="fronty" data-live>
+          <h2>Fronty</h2>
+          <ul class="list">
+            {d.queues.map((q) => (
+              <QueueItem q={q} />
+            ))}
+          </ul>
+        </section>
+      </div>
+      <div class="split">
+        <section id="porady" data-live>
+          <h2>Naposledy přidané pořady</h2>
+          <ul class="rows">
+            {d.recentShows.map((s) => {
+              const t = splitTitle(s.title);
+              return (
+                <li class="row">
+                  <Cover url={s.artworkUrl} />
+                  <div class="row__text">
+                    <a class="row__link" href={showUrl(s.slug)} title={s.title} target="_blank" rel="noopener">
+                      {t.name}
+                    </a>
+                    <p class="row__meta">{dots([t.by, s.showName ?? s.sourceKey, ago(s.createdAt, now)])}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <section id="nahravky" data-live>
+          <h2>Naposledy uložené nahrávky</h2>
+          <ul class="list">
+            {d.recentPins.map((p) => (
+              <li>
+                <div>
+                  <a class="row__link" href={showUrl(p.slug)} title={p.title} target="_blank" rel="noopener">
+                    {splitTitle(p.title).name}
+                  </a>
+                  <p>{dots([ago(p.at, now), !p.streamable && "přehrávání ještě neověřeno"])}</p>
+                </div>
+                <span>{formatBytes(p.sizeBytes)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </>
+  );
+}
+
+// ---- the archive ----
+
+function Figures({ c }: { c: CatalogStats }) {
+  const rows: [string, string, string][] = [
+    ["Pořady", formatCount(c.shows), `${formatCount(c.showsStreamable)} jde přehrát`],
+    ["Nahrávky", formatCount(c.audioTotal), c.audioPending ? `${formatCount(c.audioPending)} čeká na stažení` : "všechny stažené"],
+    ["Úložiště", formatBytes(c.storageBytes), "nahrávky v IPFS"],
+    ["Ve vyhledávání podle významu", percent(c.embedded, c.shows), `${formatCount(c.embedded)} pořadů`],
+  ];
+  return (
+    <dl class="figures">
+      {rows.map(([label, value, note]) => (
+        <div>
+          <dt>{label}</dt>
+          <dd>
+            {value}
+            <span>{note}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Sources({ sources, now }: { sources: SourceStat[]; now: Date }) {
+  const byName = new Intl.Collator("cs").compare;
+  const rows = sources
+    .map((s) => ({ ...s, ...splitSource(s.title ?? s.key), plan: s.schedule ? evenSchedule(s.schedule, now) : null }))
+    .sort((a, b) => byName(a.name, b.name));
+  // They all run equally often, so it's said once; a row only says when it differs.
+  const usual = rows.find((s) => s.plan)?.plan?.everyHours;
+  return (
+    <section id="zdroje" data-live>
+      <div class="head">
+        <h2>Zdroje</h2>
+        <span class="muted">
+          {rows.length}
+          {usual ? `, každý se prochází po ${usual} hodinách` : ""}
+        </span>
+      </div>
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Zdroj</th>
+            <th scope="col">Stanice</th>
+            <th scope="col">Klíč</th>
+            <th scope="col" class="num">
+              Pořadů
+            </th>
+            <th scope="col">Poslední běh</th>
+            <th scope="col">Další běh</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => (
             <tr>
-              <td>{r.sourceKey}</td>
-              <td title={fmtDateTime(r.startedAt)}>{relTime(r.startedAt)}</td>
-              <td>{dur}</td>
-              <td><span class={`badge badge--${r.status}`}>{r.status}</span></td>
-              <td>{r.discovered}</td>
-              <td><strong>{r.succeeded}</strong></td>
-              <td class="err">{r.error ?? ""}</td>
+              <th scope="row">{s.name}</th>
+              <td class="table__station">{s.station}</td>
+              <td class="wide-only">{s.key}</td>
+              <td class="num">{formatCount(s.shows)}</td>
+              <td class="table__last">{s.lastRunAt ? <Time at={s.lastRunAt} /> : "ještě neběžel"}</td>
+              <td class="wide-only" title={s.schedule ? `${s.schedule} (UTC)` : undefined}>
+                {!s.enabled ? "vypnuto" : !s.schedule ? "jen ručně" : s.plan ? dots([clock(s.plan.next), s.plan.everyHours !== usual && `po ${s.plan.everyHours} h`]) : s.schedule}
+              </td>
             </tr>
-          );
-        })}
-      </tbody>
-    </table>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
-function SourcesTable({ data }: { data: DashboardData }) {
+function Overview({ d }: { d: DashboardData }) {
+  const now = new Date(d.generatedAt);
   return (
-    <table>
-      <thead>
-        <tr><th>Zdroj</th><th>Pořadů</th><th>Plán (cron)</th><th>Poslední běh</th><th>Stav</th></tr>
-      </thead>
-      <tbody>
-        {data.sources.map((s) => (
-          <tr>
-            <td>{s.title ?? s.key} <span class="muted">{s.key}</span></td>
-            <td>{s.shows}</td>
-            <td><code>{s.schedule ?? "—"}</code></td>
-            <td title={fmtDateTime(s.lastRunAt)}>{relTime(s.lastRunAt)}</td>
-            <td><span class={`badge badge--${s.enabled ? "ok" : "off"}`}>{s.enabled ? "aktivní" : "vypnuto"}</span></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div data-refresh={String(REFRESH_SEC)}>
+      <Health d={d} now={now} />
+      <Lately d={d} now={now} />
+      <section id="archiv" data-live>
+        <h2>Archiv</h2>
+        <Figures c={d.catalog} />
+      </section>
+      <Sources sources={d.sources} now={now} />
+      <footer class="tech">
+        <p id="fresh" data-live>
+          Údaje z {fullTime(now)}
+        </p>
+        <details>
+          <summary>Technické údaje</summary>
+          <dl>
+            <dt>Databáze</dt>
+            <dd>{config.DATABASE_PATH}</dd>
+            <dt>Brána IPFS</dt>
+            <dd>{config.IPFS_GATEWAY_URL}</dd>
+          </dl>
+        </details>
+      </footer>
+    </div>
   );
 }
-
-function QueuesTable({ data }: { data: DashboardData }) {
-  return (
-    <table>
-      <thead>
-        <tr><th>Fronta</th><th>Čeká</th><th>Běží</th><th>Odloženo</th><th>Hotovo</th><th>Selhalo</th></tr>
-      </thead>
-      <tbody>
-        {data.queues.map((q) => (
-          <tr>
-            <td>{q.name}</td>
-            <td>{q.waiting}</td>
-            <td>{q.active}</td>
-            <td>{q.delayed}</td>
-            <td class="muted">{q.completed}</td>
-            <td class={q.failed ? "err" : "muted"}>{q.failed}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function Page({ data }: { data: DashboardData }) {
-  const failedJobs = data.queues.reduce((n, q) => n + q.failed, 0);
-  return (
-    <html lang="cs">
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta http-equiv="refresh" content="30" />
-        <title>Operator — rozhlas.org</title>
-        <style>{CSS}</style>
-      </head>
-      <body>
-        <header class="topbar">
-          <h1>rozhlas<span class="accent">.org</span> · operator</h1>
-          <nav>
-            <a href="/admin/selections">Výběry</a>
-            <a href="/admin/recommendations">Doporučení</a>
-            <a href="/admin/category-groups">Kategorie</a>
-            <a href="/admin/jobs">Fronty (Bull Board) →</a>
-            <a href="/admin">↻ Obnovit</a>
-            <a href="/admin/logout" class="logout">Odhlásit</a>
-          </nav>
-        </header>
-        <main>
-          {failedJobs > 0 ? (
-            <p class="alert">⚠ {failedJobs} selhaných jobů — zkontroluj <a href="/admin/jobs">Bull Board</a>.</p>
-          ) : null}
-
-          <Cards c={data.catalog} />
-
-          <section>
-            <h2>Poslední běhy scraperu</h2>
-            <RunsTable data={data} />
-          </section>
-
-          <div class="two-col">
-            <section>
-              <h2>Zdroje</h2>
-              <SourcesTable data={data} />
-            </section>
-            <section>
-              <h2>Pipeline fronty</h2>
-              <QueuesTable data={data} />
-            </section>
-          </div>
-
-          <div class="two-col">
-            <section>
-              <h2>Naposledy přidané pořady</h2>
-              <ul class="list">
-                {data.recentShows.map((s) => (
-                  <li>
-                    <a href={`https://rozhlas.org/show/${encodeURIComponent(s.slug)}`} target="_blank" rel="noopener">{s.title}</a>
-                    <span class="muted">{s.showName ?? s.sourceKey} · {relTime(s.createdAt)}</span>
-                  </li>
-                ))}
-                {data.recentShows.length === 0 ? <li class="empty">—</li> : null}
-              </ul>
-            </section>
-            <section>
-              <h2>Naposledy připnuté audio</h2>
-              <ul class="list">
-                {data.recentPins.map((p) => (
-                  <li>
-                    <a href={`https://rozhlas.org/show/${encodeURIComponent(p.slug)}`} target="_blank" rel="noopener">{p.title}</a>
-                    <span class="muted">{fmtBytes(p.sizeBytes)} · {p.streamable ? "✓ streamable" : "neověřeno"} · {relTime(p.at)}</span>
-                  </li>
-                ))}
-                {data.recentPins.length === 0 ? <li class="empty">Zatím nic připnutého.</li> : null}
-              </ul>
-            </section>
-          </div>
-
-          <footer>
-            DB: <code>{config.DATABASE_PATH}</code> · gateway: <code>{config.IPFS_GATEWAY_URL}</code> · vygenerováno {fmtDateTime(data.generatedAt)} · auto-refresh 30s
-          </footer>
-        </main>
-      </body>
-    </html>
-  );
-}
-
-const CSS = `
-:root{--ink:#111;--cyan:#00aeef;--magenta:#ec008c;--muted:#6b6b66;--line:#e1e0da;--paper:#fff}
-*{box-sizing:border-box}
-body{margin:0;font-family:Saira,system-ui,sans-serif;color:var(--ink);background:#f6f6f3}
-a{color:var(--ink)}
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:18px 28px;background:var(--paper);border-bottom:3px solid var(--ink)}
-.topbar h1{font-family:Saira Condensed,system-ui,sans-serif;font-weight:900;text-transform:uppercase;font-size:26px;margin:0}
-.accent{color:var(--cyan)}
-.topbar nav{display:flex;gap:18px;font-family:Space Mono,monospace;font-size:12px;text-transform:uppercase;letter-spacing:1px}
-.topbar nav a{color:var(--muted)} .topbar nav a:hover{color:var(--ink)} .logout{color:var(--magenta)!important}
-main{max-width:1180px;margin:0 auto;padding:28px}
-.alert{background:#fff3f8;border:2px solid var(--magenta);padding:10px 14px;font-weight:600;margin:0 0 22px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px;margin-bottom:30px}
-.card{background:var(--paper);border:3px solid var(--ink);box-shadow:5px 5px 0 var(--cyan);padding:16px}
-.card__label{font-family:Space Mono,monospace;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
-.card__value{font-family:Saira Condensed,system-ui,sans-serif;font-weight:900;font-size:38px;line-height:1.05}
-.card__sub{font-size:12px;color:var(--muted)}
-section{margin-bottom:30px}
-h2{font-family:Saira Condensed,system-ui,sans-serif;font-weight:800;text-transform:uppercase;font-size:20px;margin:0 0 12px;border-bottom:2px solid var(--ink);padding-bottom:6px}
-.two-col{display:grid;grid-template-columns:1fr 1fr;gap:28px}
-@media(max-width:820px){.two-col{grid-template-columns:1fr}}
-table{width:100%;border-collapse:collapse;background:var(--paper);border:2px solid var(--ink);font-size:14px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
-th{font-family:Space Mono,monospace;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);background:#fafaf8}
-td code{font-size:12px}
-.muted{color:var(--muted);font-size:12px}
-.err{color:var(--magenta);font-size:12px}
-.badge{font-family:Space Mono,monospace;font-size:11px;text-transform:uppercase;padding:2px 7px;border:1px solid var(--ink)}
-.badge--ok,.badge--running{background:var(--cyan)} .badge--error{background:var(--magenta);color:#fff} .badge--off{background:var(--line)}
-.list{list-style:none;margin:0;padding:0}
-.list li{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px solid var(--line)}
-.list li a{font-weight:600}
-.empty{color:var(--muted);font-style:italic}
-footer{font-family:Space Mono,monospace;font-size:11px;color:var(--muted);margin-top:30px;border-top:2px solid var(--ink);padding-top:12px}
-`;
 
 export const adminDashboard = new Hono();
 
-adminDashboard.get("/", async (c) => {
-  const data = await dashboardData();
-  return c.html("<!doctype html>" + (<Page data={data} />).toString());
-});
+adminDashboard.get("/", async (c) => page(c, { title: "Přehled", section: "overview", refreshSec: REFRESH_SEC }, <Overview d={await dashboardData()} />));
 
 adminDashboard.get("/stats.json", async (c) => c.json(await dashboardData()));

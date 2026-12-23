@@ -231,7 +231,17 @@ async function streamablePartsForShows(ids: number[]) {
   return map;
 }
 
-async function artworkForShows(ids: number[]) {
+/** Which of the shows have something to play: the whole recording or any of the díly. */
+async function playableShows(ids: number[]): Promise<Set<number>> {
+  if (!ids.length) return new Set();
+  const rows = await db
+    .selectDistinct({ showId: audioFiles.showId })
+    .from(audioFiles)
+    .where(and(inArray(audioFiles.showId, ids), eq(audioFiles.streamable, true)));
+  return new Set(rows.map((r) => r.showId));
+}
+
+export async function artworkForShows(ids: number[]) {
   const map = new Map<number, string>();
   if (!ids.length) return map;
   const rows = await db
@@ -472,7 +482,8 @@ export async function getPublishedSelection(slug: string): Promise<SelectionDeta
 export async function adminListSelections() {
   const rows = await db.select().from(selections).orderBy(asc(selections.position), asc(selections.id));
   const counts = await itemCounts(rows.map((r) => r.id));
-  return rows.map((s) => ({ ...s, itemCount: counts.get(s.id) ?? 0 }));
+  const thumbs = await thumbForSelections(rows);
+  return rows.map((s) => ({ ...s, itemCount: counts.get(s.id) ?? 0, artworkUrl: thumbs.get(s.id) ?? null }));
 }
 
 export async function adminGetSelection(id: number): Promise<SelectionRow | null> {
@@ -480,7 +491,7 @@ export async function adminGetSelection(id: number): Promise<SelectionRow | null
   return s ?? null;
 }
 
-/** Items of a selection with show title + díl label, for the admin editor. */
+/** Items of a selection with show title + cover + díl label, for the admin editor. */
 export async function adminGetSelectionItems(selectionId: number) {
   const items = await db
     .select({
@@ -504,8 +515,10 @@ export async function adminGetSelectionItems(selectionId: number) {
       .where(inArray(showParts.id, partIds));
     for (const p of pr) partMap.set(p.id, { idx: p.idx, title: p.title });
   }
+  const art = await artworkForShows(items.map((i) => i.showId));
   return items.map((i) => ({
     ...i,
+    artworkUrl: art.get(i.showId) ?? null,
     partIdx: i.partId != null ? (partMap.get(i.partId)?.idx ?? null) : null,
     partTitle: i.partId != null ? (partMap.get(i.partId)?.title ?? null) : null,
   }));
@@ -614,18 +627,36 @@ export async function adminReorderItem(itemId: number, dir: -1 | 1): Promise<voi
   await db.update(selectionItems).set({ position: rows[i]!.position }).where(eq(selectionItems.id, rows[j]!.id));
 }
 
-/** Title-search shows for the admin item-picker (id + label). */
+const adminShowLabel = { id: shows.id, title: shows.title, showName: shows.showName, publishedAt: shows.publishedAt };
+
+/** Shows for the admin pickers, newest first. With a query, those that have it in the title come
+ *  before those that only mention it. */
 export async function adminSearchShows(q: string) {
   const fts = q.trim() ? toFtsQuery(q) : null;
-  const where = fts
-    ? sql`${shows.id} IN (SELECT rowid FROM shows_fts WHERE shows_fts MATCH ${fts})`
-    : undefined;
-  return db
-    .select({ id: shows.id, slug: shows.slug, title: shows.title, showName: shows.showName })
+  const matching = (query: string) => sql`${shows.id} IN (SELECT rowid FROM shows_fts WHERE shows_fts MATCH ${query})`;
+  const inTitle = fts ? [desc(matching(`{title} : (${fts})`))] : [];
+  const rows = await db
+    .select(adminShowLabel)
     .from(shows)
-    .where(where)
-    .orderBy(desc(shows.publishedAt), desc(shows.id))
+    .where(fts ? matching(fts) : undefined)
+    .orderBy(...inTitle, desc(shows.publishedAt), desc(shows.id))
     .limit(20);
+  const ids = rows.map((r) => r.id);
+  const art = await artworkForShows(ids);
+  const parts = await db
+    .select({ showId: showParts.showId, c: count() })
+    .from(showParts)
+    .where(inArray(showParts.showId, ids))
+    .groupBy(showParts.showId);
+  const partCount = new Map(parts.map((p) => [p.showId, p.c]));
+  return rows.map((r) => ({ ...r, artworkUrl: art.get(r.id) ?? null, partCount: partCount.get(r.id) ?? 0 }));
+}
+export type AdminShow = Awaited<ReturnType<typeof adminSearchShows>>[number];
+
+/** One show for the admin díl chooser. */
+export async function adminGetShow(id: number) {
+  const [r] = await db.select(adminShowLabel).from(shows).where(eq(shows.id, id)).limit(1);
+  return r ? { ...r, artworkUrl: (await artworkForShows([id])).get(id) ?? null } : null;
 }
 
 /** Parts (díly) of a show for the admin díl chooser. */
@@ -724,7 +755,7 @@ export type RecommendationAdminRow = {
   title: string;
   showName: string | null;
   artworkUrl: string | null;
-  streamable: boolean;
+  playable: boolean;
 };
 
 /** All recommendations (incl. drafts) for the admin list, with show label + artwork. */
@@ -745,16 +776,12 @@ export async function adminListRecommendations(): Promise<RecommendationAdminRow
     .orderBy(desc(recommendations.createdAt), desc(recommendations.id));
   const ids = rows.map((r) => r.showId);
   const artByShow = await artworkForShows(ids);
-  const audioByShow = await audioForShows(ids);
-  return rows.map((r) => ({
-    ...r,
-    artworkUrl: artByShow.get(r.showId) ?? null,
-    streamable: audioByShow.get(r.showId)?.streamable ?? false,
-  }));
+  const playable = await playableShows(ids);
+  return rows.map((r) => ({ ...r, artworkUrl: artByShow.get(r.showId) ?? null, playable: playable.has(r.showId) }));
 }
 
-/** One recommendation + its show label/streamability, for the admin edit page. */
-export async function adminGetRecommendation(id: number) {
+/** One recommendation + its show, for the admin edit page. */
+export async function adminGetRecommendation(id: number): Promise<RecommendationAdminRow | null> {
   const [row] = await db
     .select({
       id: recommendations.id,
@@ -771,8 +798,8 @@ export async function adminGetRecommendation(id: number) {
     .where(eq(recommendations.id, id))
     .limit(1);
   if (!row) return null;
-  const audio = await audioForShows([row.showId]);
-  return { ...row, streamable: audio.get(row.showId)?.streamable ?? false };
+  const ids = [row.showId];
+  return { ...row, artworkUrl: (await artworkForShows(ids)).get(row.showId) ?? null, playable: (await playableShows(ids)).has(row.showId) };
 }
 
 /** Create a recommendation. Returns the new id, or null if the show is already recommended
@@ -907,7 +934,7 @@ export async function adminListCategoryGroups() {
       .groupBy(categoryGroupProgrammes.groupId);
     for (const r of pr) progCounts.set(r.gid, r.c);
   }
-  return rows.map((g) => ({ ...g, showCount: counts.get(g.id) ?? 0, programmeCount: progCounts.get(g.id) ?? 0 }));
+  return rows.map((g) => ({ ...g, artworkUrl: cgThumb(g), showCount: counts.get(g.id) ?? 0, programmeCount: progCounts.get(g.id) ?? 0 }));
 }
 
 export async function adminGetCategoryGroup(id: number): Promise<CategoryGroupRow | null> {

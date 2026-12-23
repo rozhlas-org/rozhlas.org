@@ -1,0 +1,197 @@
+/* Bull Board (/admin/jobs) in the admin's clothes. It's a finished app: most of this gives its own
+   variables our tokens, the rest turns its boxes into rows. Its class names end in a hash that
+   changes ("queueCard-YHG6yO"), so only the part before the dash is used. ../board.tsx puts our
+   header and tab bar around it. */
+
+:root, body.dark-mode {
+  --header-height: 0px; /* its header isn't fixed here */
+  --menu-width: 0px;
+  --body-padding: 0px;
+  --card-padding: 0px;
+
+  --body-bg: var(--page);
+  --header-bg: none;
+  --sticky-header-bg: var(--page);
+  --text-color: var(--text);
+  --accent-color: var(--muted);
+  --accent-color-d1: var(--text);
+  --text-secondary-color: var(--muted);
+  --separator-color: var(--line);
+  --card-bg: var(--raised);
+  --card-bg-hover: none;
+  --card-shadow: none;
+  --card-text-color: var(--text);
+  --card-text-secondary-color: var(--muted);
+  --badge-bg: var(--fill);
+  --badge-text-color: var(--text);
+
+  /* A job's state is said in words; only a failure has a colour. */
+  --failed: var(--danger);
+  --active: var(--focus);
+  --completed: var(--faint);
+  --waiting: var(--faint);
+  --waiting-children: var(--faint);
+  --prioritized: var(--faint);
+  --delayed: var(--faint);
+  --paused: var(--faint);
+
+  --button-icon-fill: var(--muted);
+  --button-default-hover-bg: var(--fill);
+  --button-default-active-bg: var(--fill);
+  --button-basic-color: var(--text);
+  --button-basic-box-shadow: none;
+  --button-basic-focus-bg: var(--fill);
+  --button-basic-focus-color: var(--text);
+  --button-basic-focus-box-shadow: none;
+  --button-basic-active-bg: var(--fill-hover);
+  --button-basic-active-color: var(--text);
+  --button-basic-active-box-shadow: none;
+  --button-primary-bg: var(--text);
+  --button-primary-color: var(--page);
+  --button-primary-hover-bg: var(--text);
+  --button-primary-active-bg: var(--text);
+
+  --input-bg: var(--fill);
+  --input-border: transparent;
+  --input-focus-border: transparent;
+  --input-focus-shadow: none;
+  --status-menu-border-color: transparent;
+  --status-menu-text: var(--muted);
+  --status-menu-hover-text: transparent;
+  --status-menu-active-text: var(--text);
+  --status-menu-active-border: transparent;
+  --dropdown-bg: var(--raised);
+  --dropdown-shadow: var(--shadow);
+  --dropdown-border-color: var(--line);
+  --modal-content-bg: var(--raised);
+  --modal-actions-bg: none;
+  --tooltip-bg: var(--text);
+  --tooltip-text-color: var(--page);
+
+  --details-error-color: var(--danger);
+  --details-warn-color: var(--text);
+  --details-scrollbar-thumb-bg: var(--faint);
+  --details-scrollbar-track-bg: transparent;
+  --job-logs-bg: none;
+  --job-logs-toolbar-bg: none;
+  --job-logs-marker-color: var(--muted);
+  --job-logs-scrollbar-thumb-bg: var(--faint);
+  --job-logs-scrollbar-track-bg: transparent;
+  --json-edit-gutter-bg: var(--fill);
+  --json-edit-gutter-border-color: transparent;
+  --json-edit-gutter-active-bg: var(--fill-hover);
+  --json-edit-cursor-color: var(--text);
+  --json-edit-selection-bg: var(--heard-fill);
+  --json-edit-tooltip-bg: var(--raised);
+  --json-edit-tooltip-border-color: var(--line);
+  --hl-string: var(--text);
+  --hl-number: var(--text);
+  --hl-keyword: var(--text);
+  --hl-built_in: var(--text);
+  --hl-type: var(--muted);
+  --hl-attribute: var(--muted);
+  --hl-meta: var(--muted);
+}
+
+/* ===== page ===== */
+html, body { height: auto; }
+body { min-height: 100svh; padding-bottom: calc(var(--tabbar-h) + var(--s10)); font: 400 1rem/1.5rem var(--font-ui); -webkit-tap-highlight-color: transparent; }
+:is(h1, h2, h3, h4, li, article) { line-height: inherit; }
+body :focus-visible, #root input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.board-title, #root { width: 100%; max-width: calc(75rem + 2 * var(--gutter)); margin: 0 auto; padding: 0 var(--gutter); }
+.board-title { min-height: 2.75rem; margin-top: var(--s2); }
+.board-title > h1 { line-height: 2.75rem; }
+@media (min-width: 860px) { .board-title { margin-top: var(--s4); } }
+/* A queue has its own title, with a way back to the list above it, like any other page. The address
+   says which it is until the board has drawn something; then it moves between them by itself. */
+.board-title > .back.back { display: none; }
+body:is(:has(#root h1[class^="name-"]), :has(.board-title--inside):not(:has(#root ul[class^="overview-"]))) .board-title { & > .back.back { display: inline-flex; } & > h1 { display: none; } }
+
+#root { height: auto; }
+#root > aside, #root > header > a { display: none; } /* the queues once more, and its logo */
+#root > header { position: static; height: auto; min-height: 2.75rem; overflow: visible; margin-top: -2.75rem; pointer-events: none; }
+#root > header > div { padding: 0; overflow: visible; }
+#root > header :is(h1, p, ul, button, a, label, select, input) { pointer-events: auto; } /* it lies over our way back */
+#root > header ul button { min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
+#root [class^="rds-b"] { fill: var(--muted); }
+#root .rds-b2 { opacity: 0.75; }
+#root .rds-b3 { opacity: 0.5; }
+#root > main { min-height: 0; padding: 0; }
+h1[class^="name-"] { margin-top: 2.75rem; color: var(--text); font: 700 clamp(1.75rem, 1.35rem + 1.7vw, 2.5rem) / 1.1 var(--font-title); letter-spacing: -0.01em; }
+p[class^="description-"] { margin-top: var(--s1); font-size: 1rem; font-weight: 400; opacity: 1; color: var(--muted); }
+#root > header > div:has(h1) { align-items: flex-start; }
+
+/* ===== states ===== */
+#root [class^="stickyHeader-"] { padding-top: var(--s2); }
+#root [class^="stickyHeader-"] a { text-decoration: none; }
+#root [class^="statusBar-"] { border: 0; margin-bottom: var(--s2); }
+#root ul[class^="statusTabs-"] { gap: var(--s1); padding: 0; -webkit-mask-image: none; mask-image: none; }
+#root section:has(ul[class^="overview-"]) ul[class^="statusTabs-"] { margin-left: calc(-1 * var(--s3)); } /* none is lit, so line up the words */
+#root ul[class^="statusTabs-"] a { min-height: 2.75rem; margin: 0; padding: 0 var(--s3); border: 0; border-radius: var(--r-s); font-size: 1rem; font-weight: 600; }
+#root ul[class^="statusTabs-"] a[class^="isActive-"], #root ul[class^="statusTabs-"] a.active { background: var(--fill); color: var(--text); }
+#root [class^="dot-"] { display: none; }
+/* it writes them in capitals */
+#root [data-text] { display: inline-block; text-transform: lowercase; }
+#root [data-text]::first-letter { text-transform: uppercase; }
+#root [data-text]::before { content: none; }
+#root [class^="badge-"] { padding: 0; background: none; color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; font-variant-numeric: tabular-nums; }
+/* states no job here gets into, unless one does */
+#root li:is([class^="waitingChildren-"], [class^="prioritized-"]):not(:has([class^="badge-"], [aria-current])) { display: none; }
+
+/* ===== the list of queues: rows with the states in words ===== */
+#root ul[class^="overview-"] { display: block; }
+#root [class*="queueCard-"] { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr) auto; align-items: center; gap: 0 var(--s4); padding: var(--s1) 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+#root [class*="queueCard-"] > [class^="header-"] { display: contents; }
+#root [class*="queueCard-"] a[class^="link-"] { font-weight: 600; }
+#root [class^="stats-"] { grid-row: 1; grid-column: 2; gap: 0; }
+#root [class^="headerContext-"] { grid-row: 1; grid-column: 3; }
+#root [class^="progressBar-"] { flex-wrap: wrap; gap: 0 var(--s4); width: auto; height: auto; border-radius: 0; background: none; color: var(--muted); font-size: 0.875rem; line-height: 1.5rem; }
+#root [class^="progressBar-"] > a { width: auto !important; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font-variant-numeric: tabular-nums; }
+#root [class^="progressBar-"] > a::before { content: attr(title) "\00a0"; }
+#root [class^="progressBar-"] > a[class^="failed-"] { color: var(--danger); }
+#root [class^="progressBar-"] > a:hover { opacity: 1; text-decoration: underline; }
+#root [class^="stats-"] > div:last-child { color: var(--muted); font-size: 0.875rem; }
+#root [class^="progressBar-"]:not(:empty) + div, #root [class^="progressBar-"]:empty { display: none; } /* the total only when it's nothing */
+#root button[class^="trigger-"] { min-width: 2.75rem; min-height: 2.75rem; margin: 0; padding: 0; }
+@media (hover: hover) and (pointer: fine) { #root [class*="queueCard-"]:has(a[class^="link-"]:hover) a[class^="link-"] { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 0.2em; } }
+@media (max-width: 639px) {
+  #root [class*="queueCard-"] { grid-template-columns: minmax(0, 1fr) auto; }
+  #root [class^="stats-"] { grid-row: 2; grid-column: 1; }
+  #root [class^="headerContext-"] { grid-row: 1 / 3; grid-column: 2; }
+}
+
+/* ===== jobs ===== */
+#root [class*=" card-"], #root [class^="card-"]:not([class*="queueCard-"]) { --card-bg: var(--page); padding: var(--s4) 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+#root [class^="jobActions-"] button { min-width: 2.75rem; min-height: 2.75rem; padding: 0; }
+#root [class^="jobActions-"] li + li { margin-left: 0; }
+#root [class^="jobNameInline-"] { font-weight: 600; }
+#root [class^="tabActions-"] { margin: 0 0 var(--s3); padding: 0; gap: var(--s1); -webkit-mask-image: none; mask-image: none; }
+#root [class^="tabActions-"] button { border-radius: var(--r-s); color: var(--muted); font-weight: 600; }
+#root [class^="tabActions-"] button[class*="isActive-"] { color: var(--text); }
+#root [class^="tabContent-"] { border-radius: var(--r-m); background: var(--fill); }
+#root [class^="timeline-"] { font-weight: 400; font-size: 0.875rem; }
+#root [class^="progress-"] text { font-weight: 600; }
+#root svg[class*=" progress-"] { bottom: var(--s4); }
+#root [class^="copyBtn-"] { border: 0; border-radius: var(--r-s); background: var(--raised); }
+@media (pointer: coarse) {
+  #root [class^="tabActions-"] button { min-width: 2.75rem; min-height: 2.75rem; }
+  #root [class^="copyBtn-"] { width: 2.75rem; height: 2.75rem; }
+}
+
+/* ===== buttons, menus, dialogs ===== */
+body button[class*="button-"] { border-radius: var(--r-s); font-size: 0.875rem; }
+body button[class*="basic-"] { padding: 0 var(--s4); min-height: 2.75rem; background: var(--fill); font-weight: 600; }
+body button[class*="primary-"] { padding: 0 var(--s4); min-height: 2.75rem; font-weight: 600; }
+body [data-radix-menu-content] { width: auto !important; min-width: 14rem; padding: var(--s1); border: 0; border-radius: var(--r-m); font-size: 1rem; }
+body [data-radix-menu-content] [role="menuitem"] { min-height: 2.75rem; padding: 0 var(--s3); border-radius: var(--r-s); align-items: center; display: flex; }
+body [data-radix-menu-content] [data-highlighted] { background: var(--fill); }
+body [class^="overlay-"] { background: rgb(10 19 26 / 0.5); }
+body > [class^="contentWrapper-"] > div { border-radius: var(--r-l); box-shadow: var(--shadow); }
+body > [class^="contentWrapper-"] :is(h2, h3) { font: 700 1.375rem/1.75rem var(--font-title); }
+body [class^="field-"] > label { font-weight: 600; font-size: 1rem; }
+body [class^="switch-"] { border-color: var(--faint); }
+body [class^="switch-"][data-state="checked"] { border-color: var(--text); background: var(--text); }
+body [class^="switch-"][data-state="checked"] > span { background: var(--page) !important; }
+/* the header has the theme for every page, Czech is the only language, and the menu it sorts is hidden */
+body [class^="field-"]:has(#dark-mode, #language, #sort-queues) { display: none; }
+.Toastify__toast { border-radius: var(--r-m); font-family: inherit; }
