@@ -30,11 +30,16 @@ often in the dark. Many visitors are locked out of playback and only browse.
   the heard part filled in), or the díl you are on.
 - **Resuming** comes first on the home page ("Rozposlouchané"), without the show that is already
   in the player. The two trade places at once when another show starts. A row can be swiped away
-  or taken out with its ✕ (with a mouse it shows under it); that never deletes the place in the
-  recording, playing the show again brings the row back, and "Vrátit" undoes it.
+  or taken out with its ✕ (with a mouse it shows under it), and from two rows up "Odebrat vše" in
+  the heading's line takes out all of them, also those that didn't fit. That never deletes the
+  place in a recording, playing the show again brings its row back, and "Vrátit" undoes it.
+- **Clearing a list** asks in the button itself (`confirmed` in notice.ts): it turns dark and into
+  the question, in the same place, and the next press counts. Pressing elsewhere or Escape calls it
+  off; a double click or a key held down is one press. No dialogs.
 - **Past searches** drop down from a search field and are listed on the empty search page, in
   place of the examples. They stay in the browser and can be removed one by one or all at once.
-- **Messages** show in one line above the player (`notice`): a failure, or something to take back.
+- **Messages** show above the player (`notice`): a failure, or something to take back. They stay
+  long enough to be read, longer texts longer, and for a keyboard until it leaves them.
   What the eye can see anyway is only said to a screen reader (`announce`).
 - **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
 - **Navigation:** on a phone four tabs within thumb reach, a compact player above them that opens

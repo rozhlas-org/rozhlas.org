@@ -233,6 +233,8 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
   .btn--strong:not(:disabled):hover { background: var(--muted); }
   .btn--quiet:hover, .btn--danger:hover { background: var(--fill); }
 }
+/* it has turned into a question, the next press counts (confirmed in notice.ts) */
+.btn[data-confirm], .btn[data-confirm]:not(:disabled):hover { background: var(--text); color: var(--page); }
 
 /* segmented control: 2–4 options, one picked */
 .seg { display: inline-flex; max-width: 100%; padding: var(--s1); border-radius: var(--r-m); background: var(--fill); }
@@ -442,6 +444,8 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 /* ===== listing pages ===== */
 .head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s4); margin-bottom: var(--s4); }
 .head > a, .head > .muted { flex: none; font-size: 0.875rem; line-height: 1.25rem; }
+/* on the heading's baseline, and the line stays as high as without it; a longer question may take two lines */
+.head > .btn { align-self: center; top: 0.1875rem; margin: -0.625rem calc(-1 * var(--s2)) -0.625rem 0; line-height: 1rem; white-space: normal; text-align: center; }
 .lead { max-width: 60ch; margin-top: var(--s2); color: var(--muted); text-wrap: pretty; }
 .back { display: inline-flex; align-items: center; gap: var(--s1); min-height: 2.75rem; margin-left: -4px; color: var(--muted); font-size: 0.875rem; font-weight: 600; text-decoration: none; }
 .page-head { margin-bottom: var(--s6); }
@@ -748,10 +752,10 @@ form[role="search"] { position: relative; }
 .player__speed select { appearance: none; height: 100%; min-height: inherit; padding: 0 var(--s3); border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: center; text-align-last: center; cursor: pointer; }
 .player__speed option { background: var(--raised); color: var(--text); }
 /* shown for a while, and again when the focus gets to its button (notice.ts) */
-.player__notice:not(.is-shown, :focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.player__notice:is(.is-shown, :focus-within) { position: absolute; z-index: 2; bottom: calc(100% + var(--s3)); left: var(--gutter); right: var(--gutter); width: fit-content; margin: 0 auto; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--text); color: var(--page); font-size: 0.875rem; line-height: 1.25rem; box-shadow: var(--shadow); }
+.player__notice:not(.is-shown) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.player__notice.is-shown { position: absolute; z-index: 2; bottom: calc(100% + var(--s3)); left: var(--gutter); right: var(--gutter); width: fit-content; margin: 0 auto; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--text); color: var(--page); font-size: 0.875rem; line-height: 1.25rem; box-shadow: var(--shadow); }
 .player__notice button { margin: calc(-1 * var(--s3)) calc(-1 * var(--s4)) calc(-1 * var(--s3)) 0; padding: var(--s3) var(--s4); font-weight: 700; text-decoration: underline; text-underline-offset: 0.2em; }
-.is-open .player__notice:is(.is-shown, :focus-within) { bottom: auto; top: calc(var(--s16) + env(safe-area-inset-top, 0px)); }
+.is-open .player__notice.is-shown { bottom: auto; top: calc(var(--s16) + env(safe-area-inset-top, 0px)); }
 .badge { min-width: 1.25rem; padding: 0 var(--s1); border-radius: var(--r-full); background: var(--text); color: var(--page); font-size: 0.75rem; line-height: 1.25rem; font-weight: 700; text-align: center; }
 .badge--bump { animation: bump 300ms var(--ease-out); }
 @keyframes bump { 40% { transform: scale(1.3); } }
@@ -907,6 +911,7 @@ form[role="search"] { position: relative; }
   .brand-mark, .qrow > .cover, .player__art, .player:not(.is-open) #player-back15 { display: none !important; }
   .tabbar a { font-size: 0.6875rem; }
   .head, .seg, .pagination, .show-card__tools, .part, .resume__row, .recent__head, .panel__head { flex-wrap: wrap; }
+  .head > .btn { top: 0; margin: 0 0 0 calc(-1 * var(--s2)); }
   .seg > * { flex-basis: 100%; }
   .field:has(.btn) { flex-wrap: wrap; height: auto; padding: 0 var(--s3) var(--s2); }
   .field:has(.btn) input { height: 3rem; }
@@ -963,6 +968,7 @@ html.no-play .part { cursor: default; }
    lines, and what is picked or playing in the system's colour for that. */
 @media (forced-colors: active) {
   :is(.btn, .pill, .action, .chip, .field, .seg, .badge, .skip, .tx-hit, .recent-drop, .panel, .player__notice):not(.btn--quiet, .btn--danger) { border: 1px solid; }
+  .btn[data-confirm] { border: 1px solid; }
   :is(.player, .tabbar) { border-top: 1px solid; }
   :is(.seg, .chips, .site-nav) :is(.is-active, [aria-current]), [aria-pressed="true"]:not(.icon-btn) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   :is(.btn, .icon-btn):is(:disabled, [aria-disabled="true"]) { color: GrayText; opacity: 1; }

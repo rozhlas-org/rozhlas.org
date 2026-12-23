@@ -1,16 +1,16 @@
 // "Rozposlouchané" on the home page: recordings started and not finished, the latest first. The
 // list follows the player while the page is open: the show that leaves the player comes in, the
-// one that starts playing goes out. A row can be swiped away; the place in the recording stays,
-// and playing it again brings the row back.
+// one that starts playing goes out. A row can be swiped away, or all of them cleared; the places in
+// the recordings stay, and playing one again brings its row back.
 
 import { api } from "./api.ts";
 import { locked } from "./auth.ts";
 import { successor } from "./focus.ts";
-import { attr, formatLength, splitTitle, titleHtml } from "./format.ts";
+import { attr, countShows, formatLength, splitTitle, titleHtml } from "./format.ts";
 import { getHistory, type HistoryEntry } from "./history.ts";
 import { icon, tip } from "./icons.ts";
 import { calm } from "./motion.ts";
-import { notice } from "./notice.ts";
+import { confirmed, notice } from "./notice.ts";
 import { currentSlug } from "./player.ts";
 import { lastPlayed, putAway } from "./progress.ts";
 import { factLine } from "./spoken.ts";
@@ -36,19 +36,22 @@ function row(e: HistoryEntry): string {
   );
 }
 
-/** The show in the player is left out, it's already at hand there. */
-function rows(): string[] {
+/** What there is to go on with: the shows and their rows. The one in the player is left out, it's
+ *  already at hand there. */
+function started(most: number): Map<string, string> {
   const seen = new Set([currentSlug()]);
-  const out: string[] = [];
+  const out = new Map<string, string>();
   for (const e of getHistory()) {
-    if (out.length === SHOWN) break;
+    if (out.size === most) break;
     if (e.type !== "listen" || seen.has(e.slug)) continue;
     seen.add(e.slug);
     const html = row(e);
-    if (html) out.push(html);
+    if (html) out.set(e.slug, html);
   }
   return out;
 }
+
+const rows = (): string[] => [...started(SHOWN).values()];
 
 /** Always in the home page, hidden while empty, so that it can fill up later. */
 export function resumeSection(): string {
@@ -56,7 +59,9 @@ export function resumeSection(): string {
   const items = rows();
   return (
     `<section class="resume-section" aria-label="Rozposlouchané"${items.length ? "" : " hidden"}>` +
-    `<div class="head"><h2>Rozposlouchané</h2></div><ul class="resume" role="list">${items.join("")}</ul></section>`
+    `<div class="head"><h2>Rozposlouchané</h2>` +
+    `<button class="btn btn--quiet resume__clear" type="button"${items.length > 1 ? "" : " hidden"}>Odebrat vše<span class="vh"> z rozposlouchaných</span></button></div>` +
+    `<ul class="resume" role="list">${items.join("")}</ul></section>`
   );
 }
 
@@ -101,16 +106,18 @@ export function refreshResume(): void {
       if (list.children[i] !== el) list.insertBefore(el, list.children[i] ?? null);
     });
     section.hidden = !now.length;
+    section.querySelector<HTMLElement>(".resume__clear")!.hidden = now.length < 2; // one has its own ✕
   });
   loadCovers();
 }
 
 /** Another show is in the player. */
 export function followPlayer(): void {
-  const from = document.activeElement?.closest(".resume__item");
+  const from = document.activeElement as HTMLElement | null;
+  if (!from?.closest(".resume-section")) return refreshResume();
   refreshResume();
   // its row went to the player, and the keyboard goes with it
-  if (from && !from.isConnected) document.getElementById("player-toggle")!.focus({ preventScroll: true });
+  if (!from.offsetParent) document.getElementById("player-toggle")!.focus({ preventScroll: true });
 }
 
 /** Change the list and let what moved slide over from its old place. When the list is out of
@@ -136,25 +143,39 @@ function glide(section: HTMLElement, change: () => void): void {
   }
 }
 
-function remove(item: HTMLElement): void {
-  const slug = item.dataset.slug!;
-  const at = [...item.parentElement!.children].indexOf(item);
-  const focused = item.contains(document.activeElement);
-  const show = (away: boolean) => {
-    putAway(slug, away);
+/** Take shows out of the list and offer to put them back. */
+function takeOut(slugs: string[], said: string): void {
+  const move = (away: boolean) => {
+    putAway(slugs, away);
     refreshResume();
   };
-  show(true);
-  notice("Odebráno z rozposlouchaných", {
+  move(true);
+  notice(said, {
     label: "Vrátit",
     run: () => {
-      show(false);
-      document.querySelector<HTMLElement>(`.resume__item[data-slug="${CSS.escape(slug)}"] a`)?.focus({ preventScroll: true });
+      move(false);
+      document.querySelector<HTMLElement>(`.resume__item[data-slug="${CSS.escape(slugs[0]!)}"] a`)?.focus({ preventScroll: true });
     },
   });
-  if (!focused) return;
-  (successor(".resume__remove", at) ?? document.querySelector<HTMLElement>("#player-notice button"))?.focus({ preventScroll: true });
 }
+
+function remove(item: HTMLElement): void {
+  const at = [...item.parentElement!.children].indexOf(item);
+  const focused = item.contains(document.activeElement);
+  takeOut([item.dataset.slug!], "Odebráno z rozposlouchaných");
+  if (focused) (successor(".resume__remove", at) ?? undoButton())?.focus({ preventScroll: true });
+}
+
+/** All of them, with those that didn't fit in the list, or they would come up in it now. */
+function removeAll(press: Event, btn: HTMLButtonElement): void {
+  const slugs = [...started(Infinity).keys()];
+  if (!confirmed(press, btn, `Odebrat ${countShows(slugs.length)}?`)) return;
+  const focused = btn === document.activeElement;
+  takeOut(slugs, "Vše odebráno. Pořady příště navážou tam, kde jste skončili.");
+  if (focused) undoButton()?.focus({ preventScroll: true });
+}
+
+const undoButton = (): HTMLElement | null => document.querySelector("#player-notice button");
 
 const SLOP = 10; // px a finger moves before it's a swipe and not a tap
 const FAR = 0.35; // of the row's width
@@ -222,7 +243,8 @@ function wireSwipe(): void {
 export function wireResume(): void {
   wireSwipe();
   document.addEventListener("click", (e) => {
-    const btn = (e.target as Element).closest(".resume__remove");
-    if (btn) remove(btn.closest<HTMLElement>(".resume__item")!);
+    const btn = (e.target as Element).closest<HTMLButtonElement>(".resume__remove, .resume__clear");
+    if (btn?.matches(".resume__clear")) removeAll(e, btn);
+    else if (btn) remove(btn.closest<HTMLElement>(".resume__item")!);
   });
 }
