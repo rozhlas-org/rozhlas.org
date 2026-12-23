@@ -164,7 +164,7 @@ export function wireAudioProgress(): void {
     "timeupdate",
     (e) => {
       const a = e.target;
-      if (!tracked(a) || cutShort(a)) return;
+      if (!tracked(a) || cutShort(a) || a.currentTime <= 1) return; // or only being loaded
       const now = Date.now();
       if (now - (lastSave.get(a) ?? 0) < SAVE_EVERY_MS) return;
       lastSave.set(a, now);
@@ -176,7 +176,7 @@ export function wireAudioProgress(): void {
         markDone(a);
         return;
       }
-      if (a.currentTime > 1) savePlace(a, a.currentTime, now);
+      savePlace(a, a.currentTime, now);
     },
     true,
   );

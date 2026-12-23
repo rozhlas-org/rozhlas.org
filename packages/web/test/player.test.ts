@@ -106,6 +106,15 @@ test("another show goes on from where it was left, not from the beginning", asyn
   expect([now().file, audio.currentTime]).toEqual([a, 304]);
 });
 
+test("the place is written down with the first sound, though browsers tell of a place while they load, too", async () => {
+  await playFromSlug(a, RESUME);
+  setSystemTime(Date.now() + 10_000); // it's written down once in five seconds
+  await playFromSlug(b, RESUME);
+  await moment();
+  setSystemTime();
+  expect(getProgress(`${b}#single`)).toMatchObject({ t: 2, done: false });
+});
+
 test("WebKit knows the length late: it still goes on from there, and the slider reaches the end", async () => {
   await playFromSlug(a, RESUME);
   audio.goOn(300);
@@ -189,9 +198,9 @@ test("a díl that Firefox cut short isn't over: not heard to the end, and the ne
   await playFromSlug(m, 1);
   signal = false;
   audio.breakQuietly();
-  setSystemTime(Date.now() + 10_000); // the place is written down once in five seconds
+  setSystemTime(Date.now() + 60_000); // the place is written down once in five seconds
   audio.goOn(8);
-  setSystemTime(Date.now() + 10_000);
+  setSystemTime(Date.now() + 60_000);
   audio.end();
   setSystemTime();
   await moment();
