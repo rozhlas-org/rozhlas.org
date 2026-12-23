@@ -159,6 +159,8 @@ Core tables (indicative):
 - `shows` — id, source, source_id (unique per source), slug, title, description,
   published_at, duration_sec, show/series name, language, raw_json.
 - `show_parts` — multi-part shows/episodes (order, title, duration, own audio).
+- `show_plays` — plays per show and hour, for "most played" in the last day, week or month
+  (`shows.plays` is the total).
 - `people` — hosts/authors; `show_people` join (role).
 - `categories`, `tags` + join tables.
 - `artworks` — show_id, ipfs_cid|url, width/height, role (cover/thumb).

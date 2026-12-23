@@ -34,6 +34,9 @@ often in the dark. Many visitors are locked out of playback and only browse.
   or taken out with its ✕ (with a mouse it shows under it), and from two rows up "Odebrat vše" in
   the heading's line takes out all of them, also those that didn't fit. That never deletes the
   place in a recording, playing the show again brings its row back, and "Vrátit" undoes it.
+- **The most played** ("Nejposlouchanější") are counted over the last 24 hours; other periods are
+  chips that show only with this sorting. Sorting hides nothing: what was played in the period goes
+  first, the rest follows under its own heading, and an empty period is said in a sentence.
 - **Clearing a list** asks in the button itself (`confirmed` in notice.ts): it turns dark and into
   the question, in the same place, and the next press counts. Pressing elsewhere or Escape calls it
   off; a double click or a key held down is one press. No dialogs.

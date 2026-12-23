@@ -15,12 +15,14 @@ import {
   listPublishedCategoryGroups,
   getPublishedCategoryGroup,
   sitemapUrls,
+  type Period,
   type SortKey,
 } from "../queries.ts";
 import { omnisearch } from "../omnisearch.ts";
 import { transcriptSearch } from "../transcript-search.ts";
 
-const SORTS = new Set<SortKey>(["added", "plays", "alpha"]);
+const SORTS = new Set<SortKey>(["added", "plays"]);
+const PERIODS = new Set<Period>(["24h", "7d", "30d", "all"]);
 
 // The catalogue changes a few times a day: the browser may reuse a response for a minute, and
 // show an older one while it refetches — so going back to a list or a show is instant.
@@ -32,7 +34,7 @@ apiRoutes.get("/", (c) =>
   c.json({
     name: "rozhlas.org API",
     endpoints: [
-      "/api/shows?q=&programme=&source=&page=",
+      "/api/shows?q=&programme=&source=&sort=added|plays&period=24h|7d|30d|all&page=",
       "/api/shows/:slug",
       "/api/search?q=",
       "/api/omnisearch?q=",
@@ -58,12 +60,13 @@ apiRoutes.get("/transcript-search", async (c) => {
 });
 
 apiRoutes.get("/shows", async (c) => {
-  const { q, programme, source, sort, page, pageSize } = c.req.query();
+  const { q, programme, source, sort, period, page, pageSize } = c.req.query();
   const result = await listShows({
     q,
     programme,
     source,
-    sort: sort && SORTS.has(sort as SortKey) ? (sort as SortKey) : undefined,
+    sort: SORTS.has(sort as SortKey) ? (sort as SortKey) : undefined,
+    period: PERIODS.has(period as Period) ? (period as Period) : undefined,
     page: page ? Number(page) : undefined,
     pageSize: pageSize ? Number(pageSize) : undefined,
   });
