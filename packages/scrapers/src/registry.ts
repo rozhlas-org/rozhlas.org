@@ -39,6 +39,7 @@ import { kriminalkaScraper } from "./kriminalka/index.ts";
 import { jihoceskeOdpoledneScraper } from "./jihoceske-odpoledne/index.ts";
 import { povidkaNaSobotuScraper } from "./povidka-na-sobotu/index.ts";
 import { letniCteniScraper } from "./letni-cteni/index.ts";
+import { cteniNaNedeliScraper } from "./cteni-na-nedeli/index.ts";
 import { korenyJihocestiScraper } from "./koreny-jihocesti/index.ts";
 import { tipMujrozhlasScraper } from "./tip-mujrozhlas/index.ts";
 import { pokracovaniZaPetMinutScraper } from "./pokracovani-za-pet-minut/index.ts";
@@ -88,6 +89,7 @@ export const SCRAPERS: Record<string, Scraper> = {
   [jihoceskeOdpoledneScraper.key]: jihoceskeOdpoledneScraper, // Jihočeské odpoledne (České Budějovice)
   [povidkaNaSobotuScraper.key]: povidkaNaSobotuScraper, // Povídka na sobotu (regional short stories)
   [letniCteniScraper.key]: letniCteniScraper, // Letní čtení (České Budějovice)
+  [cteniNaNedeliScraper.key]: cteniNaNedeliScraper, // Čtení na neděli (České Budějovice)
   [korenyJihocestiScraper.key]: korenyJihocestiScraper, // Kořeny – jihočeské rodiny (České Budějovice)
   [tipMujrozhlasScraper.key]: tipMujrozhlasScraper, // Tip mujRozhlas (cross-station curation)
   [pokracovaniZaPetMinutScraper.key]: pokracovaniZaPetMinutScraper, // Pokračování za pět minut (Vltava)
