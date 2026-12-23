@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, isNotNull, sql, count } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, isNotNull, sql, count, type SQL } from "drizzle-orm";
 import {
   config,
   db,
@@ -11,7 +11,7 @@ import {
 } from "@rozhlas/core";
 import { knnShowsAsync, knnShowsByTranscriptAsync } from "./vec-pool.ts";
 
-const { shows, showParts, audioFiles, artworks, people, showPeople, categories, showCategories, sources, transcripts, selections, selectionItems, categoryGroups, categoryGroupProgrammes, recommendations } =
+const { shows, showPlays, showParts, audioFiles, artworks, people, showPeople, categories, showCategories, sources, transcripts, selections, selectionItems, categoryGroups, categoryGroupProgrammes, recommendations } =
   schema;
 
 export interface SitemapUrls {
@@ -35,7 +35,12 @@ export async function sitemapUrls(): Promise<SitemapUrls> {
   };
 }
 
-export type SortKey = "added" | "plays" | "alpha";
+export type SortKey = "added" | "plays";
+
+const HOUR = 3_600_000;
+/** How far back "most played" looks, in hours; "all" is the total. */
+const PERIOD_HOURS = { "24h": 24, "7d": 7 * 24, "30d": 30 * 24 };
+export type Period = keyof typeof PERIOD_HOURS | "all";
 
 export interface ListFilters {
   q?: string;
@@ -43,6 +48,7 @@ export interface ListFilters {
   programmes?: string[]; // shows.showName IN (...) — used by category groups
   source?: string; // shows.sourceKey
   sort?: SortKey; // default "added" (newest by broadcast date first)
+  period?: Period; // for "plays", default "all"
   page?: number;
   pageSize?: number;
 }
@@ -60,6 +66,8 @@ export interface ShowListItem {
   streamablePartCount: number;
   streamUrl: string | null;
   plays: number;
+  /** Plays in the period that a list of the most played is sorted by. */
+  periodPlays?: number;
   displays: number;
   /** Highlighted description snippet (universal search keyword matches only). */
   snippet?: string;
@@ -67,20 +75,10 @@ export interface ShowListItem {
   transcriptHit?: { startSec: number; partIdx: number | null; snippet: string };
 }
 
-function orderForSort(sort: SortKey) {
-  switch (sort) {
-    case "plays":
-      return [desc(shows.plays), desc(shows.publishedAt), desc(shows.id)];
-    case "alpha":
-      return [asc(shows.title)];
-    case "added":
-    default:
-      // "Newest" = most recent broadcast date. createdAt (scrape time) is the
-      // same for the whole archive (bulk-scraped), so it can't order by recency;
-      // publishedAt is the real signal. Undated shows (NULL) sort last under DESC.
-      return [desc(shows.publishedAt), desc(shows.createdAt), desc(shows.id)];
-  }
-}
+// "Newest" = most recent broadcast date. createdAt (scrape time) is the
+// same for the whole archive (bulk-scraped), so it can't order by recency;
+// publishedAt is the real signal. Undated shows (NULL) sort last under DESC.
+const NEWEST = [desc(shows.publishedAt), desc(shows.createdAt), desc(shows.id)];
 
 export function streamUrl(cid: string | null): string | null {
   return cid ? `${config.IPFS_GATEWAY_URL}/ipfs/${cid}` : null;
@@ -105,32 +103,71 @@ function buildConditions(f: ListFilters) {
 export async function listShows(f: ListFilters) {
   const page = Math.max(1, f.page ?? 1);
   const pageSize = Math.min(100, Math.max(1, f.pageSize ?? 24));
-  const conds = buildConditions(f);
-  const where = conds.length ? and(...conds) : undefined;
+  const offset = (page - 1) * pageSize;
+  const where = and(...buildConditions(f));
 
   const totalRows = await db.select({ total: count() }).from(shows).where(where);
   const total = totalRows[0]?.total ?? 0;
 
-  const rows = await db
-    .select({
-      id: shows.id,
-      slug: shows.slug,
-      title: shows.title,
-      showName: shows.showName,
-      source: shows.sourceKey,
-      publishedAt: shows.publishedAt,
-      durationSec: shows.durationSec,
-      plays: shows.plays,
-      displays: shows.displays,
-    })
-    .from(shows)
-    .where(where)
-    .orderBy(...orderForSort(f.sort ?? "added"))
-    .limit(pageSize)
-    .offset((page - 1) * pageSize);
+  const cards = (cond?: SQL) =>
+    db
+      .select({
+        id: shows.id,
+        slug: shows.slug,
+        title: shows.title,
+        showName: shows.showName,
+        source: shows.sourceKey,
+        publishedAt: shows.publishedAt,
+        durationSec: shows.durationSec,
+        plays: shows.plays,
+        displays: shows.displays,
+      })
+      .from(shows)
+      .where(cond);
 
+  if (f.sort !== "plays") {
+    const items = await hydrateShowItems(await cards(where).orderBy(...NEWEST).limit(pageSize).offset(offset));
+    return { items, total, page, pageSize };
+  }
+
+  // The few shows that were ever played, then all the others from the newest: sorting hides nothing.
+  const played = await mostPlayed(f.period ?? "all", where);
+  const plays = new Map(played.slice(offset, offset + pageSize).map((p) => [p.id, p.plays]));
+  const order = [...plays.keys()];
+  const rows: ShowCardRow[] = order.length ? await cards(inArray(shows.id, order)) : [];
+  rows.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  if (rows.length < pageSize) {
+    const rest = cards(and(where, eq(shows.plays, 0))).orderBy(...NEWEST);
+    rows.push(...(await rest.limit(pageSize - rows.length).offset(Math.max(0, offset - played.length))));
+  }
   const items = await hydrateShowItems(rows);
-  return { items, total: total ?? 0, page, pageSize };
+  return {
+    items: items.map((it, i) => ({ ...it, periodPlays: plays.get(rows[i]!.id) ?? 0 })),
+    total,
+    played: played.filter((p) => p.plays > 0).length,
+    page,
+    pageSize,
+  };
+}
+
+/** Every show that was ever played, those with the most plays in the period first, then by their total. */
+async function mostPlayed(period: Period, where?: SQL): Promise<{ id: number; plays: number }[]> {
+  const cond = and(sql`${shows.plays} > 0`, where); // not gt(): a partial index needs to see the zero
+  const byTotal = [desc(shows.plays), desc(shows.publishedAt), desc(shows.id)];
+  if (period === "all") return db.select({ id: shows.id, plays: shows.plays }).from(shows).where(cond).orderBy(...byTotal);
+  const since = new Date(Date.now() - (PERIOD_HOURS[period] + 1) * HOUR); // the hour the period began in counts whole
+  const recent = db
+    .select({ id: showPlays.showId, n: sql<number>`sum(${showPlays.plays})`.as("n") })
+    .from(showPlays)
+    .where(gt(showPlays.hour, since))
+    .groupBy(showPlays.showId)
+    .as("recent");
+  return db
+    .select({ id: shows.id, plays: sql<number>`coalesce(${recent.n}, 0)` })
+    .from(shows)
+    .leftJoin(recent, eq(recent.id, shows.id))
+    .where(cond)
+    .orderBy(desc(recent.n), ...byTotal);
 }
 
 /** A bare show row (as selected for a card) — the input to hydrateShowItems. */
@@ -1136,12 +1173,18 @@ export async function similarShows(showId: number, limit = 8): Promise<ShowListI
 // Counting isn't an edit: keep updatedAt (the sitemap's lastmod), which Drizzle would bump.
 const sameUpdatedAt = { updatedAt: sql`${shows.updatedAt}` };
 
-/** Increment the play counter for a show (fire-and-forget beacon target). */
+/** Count a play of a show, in total and in this hour (fire-and-forget beacon target). */
 export async function incrementPlays(slug: string): Promise<void> {
-  await db
+  const [show] = await db
     .update(shows)
     .set({ plays: sql`${shows.plays} + 1`, ...sameUpdatedAt })
-    .where(eq(shows.slug, slug));
+    .where(eq(shows.slug, slug))
+    .returning({ id: shows.id });
+  if (!show) return;
+  await db
+    .insert(showPlays)
+    .values({ hour: new Date(Math.floor(Date.now() / HOUR) * HOUR), showId: show.id, plays: 1 })
+    .onConflictDoUpdate({ target: [showPlays.hour, showPlays.showId], set: { plays: sql`${showPlays.plays} + 1` } });
 }
 
 /** Increment the display (detail-view) counter for a show. */

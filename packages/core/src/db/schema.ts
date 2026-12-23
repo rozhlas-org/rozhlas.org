@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   sqliteTable,
   integer,
@@ -59,10 +60,26 @@ export const shows = sqliteTable(
     newestIdx: index("shows_newest_idx").on(t.publishedAt, t.createdAt),
     programmeNewestIdx: index("shows_programme_newest_idx").on(t.showName, t.publishedAt, t.createdAt), // + category-group IN/GROUP BY
     playsNewestIdx: index("shows_plays_newest_idx").on(t.plays, t.publishedAt),
+    // The most played of a programme. Partial, or SQLite would take it for the programme lists by date too.
+    playedIdx: index("shows_played_idx").on(t.showName, t.plays, t.publishedAt).where(sql`plays > 0`),
     sourceKeyIdx: index("shows_source_key_idx").on(t.sourceKey),
     sourceIdIdx: index("shows_source_id_idx").on(t.sourceId), // cross-source mirror lookup on every scraped show
     createdAtIdx: index("shows_created_at_idx").on(t.createdAt),
   }),
+);
+
+/** When shows were played, hour by hour; "most played in the last 24 hours" is added up from it.
+ *  `shows.plays` is the total and counts the time before this table too. */
+export const showPlays = sqliteTable(
+  "show_plays",
+  {
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(), // when it began
+    showId: integer("show_id")
+      .notNull()
+      .references(() => shows.id, { onDelete: "cascade" }),
+    plays: integer("plays").notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.hour, t.showId] }) }), // hour first: read as "since then"
 );
 
 /** Multi-part shows / episode segments. */

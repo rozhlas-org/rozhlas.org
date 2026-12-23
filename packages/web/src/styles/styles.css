@@ -260,6 +260,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 .chips { display: flex; gap: var(--s2); overflow-x: auto; margin: 0 calc(-1 * var(--gutter)); padding: var(--s1) var(--gutter); scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
+  position: relative;
   flex: none;
   padding: var(--s2) var(--s3);
   border-radius: var(--r-full);
@@ -271,9 +272,10 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
   text-decoration: none;
   white-space: nowrap;
 }
+.chip::before { content: ""; position: absolute; inset: -4px 0; }
 .chip.is-active { background: var(--text); color: var(--page); }
 @media (hover: hover) and (pointer: fine) { .chip:not(.is-active):hover { background: var(--fill-hover); } }
-@media (min-width: 53.75em) { .chips { flex-wrap: wrap; margin: 0; padding: 0; } }
+@media (min-width: 53.75em) { .chips { flex-wrap: wrap; margin: 0; padding: 0; overflow: visible; } }
 
 .field {
   display: flex;
@@ -452,11 +454,18 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 .page-head .chips { margin-top: var(--s4); }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-bottom: var(--s5); }
 .toolbar > .icon-btn { margin-left: auto; }
-.filter { flex: 1 0 100%; }
+.toolbar > .chips { flex: 1 0 100%; } /* the period: under the sorting, on a wide screen beside it */
+.filter { flex: 1 0 100%; min-width: 0; }
 .filter:not(.is-open) { display: none; }
 @media (min-width: 40em) {
   .toolbar > .icon-btn { display: none; }
-  .filter, .filter:not(.is-open) { display: block; flex: 0 1 16rem; margin-left: auto; }
+  .toolbar > .chips { order: 1; }
+  .filter, .filter:not(.is-open) { display: block; flex: 1; min-width: 10rem; max-width: 16rem; margin-left: auto; }
+}
+@media (min-width: 53.75em) { .toolbar > .chips { order: 0; flex: none; } }
+@media (max-width: 22.4375em) { /* the magnifier still fits next to the sorting */
+  .toolbar { column-gap: var(--s2); }
+  .toolbar .seg > * { padding-inline: var(--s2); }
 }
 .search-hero { margin-bottom: var(--s8); }
 .search-hero h1 { margin-bottom: var(--s4); }
@@ -497,6 +506,7 @@ form[role="search"] { position: relative; }
 
 /* ===== lists ===== */
 .subhead { margin: var(--s10) 0 var(--s2); }
+.muted + .subhead { margin-top: var(--s6); }
 .programme-list { display: grid; }
 .programme-list a {
   display: flex;
@@ -911,6 +921,7 @@ form[role="search"] { position: relative; }
   .brand-mark, .qrow > .cover, .player__art, .player:not(.is-open) #player-back15 { display: none !important; }
   .tabbar a { font-size: 0.6875rem; }
   .head, .seg, .pagination, .show-card__tools, .part, .resume__row, .recent__head, .panel__head { flex-wrap: wrap; }
+  .head > :is(h1, h2) { min-width: 0; hyphens: auto; } /* "Nejposlouchanější" is wider than the screen */
   .head > .btn { top: 0; margin: 0 0 0 calc(-1 * var(--s2)); }
   .seg > * { flex-basis: 100%; }
   .field:has(.btn) { flex-wrap: wrap; height: auto; padding: 0 var(--s3) var(--s2); }
