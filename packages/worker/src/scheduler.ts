@@ -18,10 +18,10 @@ export async function setupSchedules() {
       await discoverQ.upsertJobScheduler(
         `discover:${s.key}`,
         { pattern: s.schedule },
-        // Incremental: after the first full run, fetch only the last 48h. The cron
-        // runs every ~6h, so the 48h window overlaps generously — a missed/failed run
-        // is still covered by the next, and nothing is dropped.
-        { name: "discover", data: { sourceKey: s.key, sinceHours: 48 } },
+        // Incremental: after the first full run, fetch only recently aired episodes. The API
+        // sorts by air date only, and episodes can appear days after theirs, so look back well
+        // past the ~6h cron. Most shows' two weeks still fit the one page fetched anyway.
+        { name: "discover", data: { sourceKey: s.key, sinceHours: 14 * 24 } },
       );
       log.info("scheduled discover", { sourceKey: s.key, cron: s.schedule });
     }

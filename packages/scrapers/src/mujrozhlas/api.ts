@@ -34,7 +34,7 @@ function nextLink(json: any): string | null {
 }
 
 /**
- * Yield a show's episodes, page by page. Honors ctx.signal (stop promptly),
+ * Yield the episodes of a show or a serial, page by page. Honors ctx.signal (stop promptly),
  * ctx.maxFetches (budget), reports each page via onPage(fetched), and throws on a
  * non-OK response so the caller can record the failure.
  *
@@ -45,12 +45,12 @@ function nextLink(json: any): string | null {
  */
 export async function* iterateEpisodes(
   ctx: ScrapeCtx,
-  showUuid: string,
+  of: { type: "shows" | "serials"; uuid: string },
   onPage: () => void,
   stopBefore?: Date,
 ): AsyncGenerator<ApiEpisode> {
   const sort = stopBefore ? "&sort=-since" : "";
-  let url: string | null = `${API}/shows/${showUuid}/episodes?page%5Blimit%5D=${PAGE}${sort}`;
+  let url: string | null = `${API}/${of.type}/${of.uuid}/episodes?page%5Blimit%5D=${PAGE}${sort}`;
   let fetches = 0;
   const max = ctx.maxFetches ?? Infinity;
   const cutoff = stopBefore?.getTime();

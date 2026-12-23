@@ -45,10 +45,11 @@ function episodeMedia(ep: ApiEpisode): MediaSource | undefined {
   return { kind: dash ? "dash" : hls ? "hls" : "file", url: pick.url };
 }
 
-interface SerialAcc {
+export interface SerialAcc {
   sourceId: string;
   showName: string;
   title?: string; // the serial's own title, when the API links it
+  totalParts?: number; // how many díly the API says it has
   episodes: { part: ScrapedPart; description?: string; artworkUrl?: string }[];
 }
 
@@ -56,6 +57,41 @@ interface SerialAcc {
 function byPosition(a: ScrapedPart, b: ScrapedPart): number {
   const idx = (a.idx ?? Infinity) - (b.idx ?? Infinity);
   return idx || (a.publishedAt?.getTime() ?? 0) - (b.publishedAt?.getTime() ?? 0); // Infinity − Infinity = NaN → by date
+}
+
+/** One díl of a serial, or null when it has nothing playable (yet). */
+function serialEpisode(ep: ApiEpisode): SerialAcc["episodes"][number] | null {
+  const media = episodeMedia(ep);
+  if (!media) return null;
+  const a = ep.attributes;
+  const since = a.since ? new Date(a.since) : undefined;
+  return {
+    part: {
+      idx: Number(a.part) || undefined,
+      title: a.title,
+      durationSec: episodeDuration(ep),
+      publishedAt: since && !Number.isNaN(since.getTime()) ? since : undefined,
+      media,
+    },
+    description: a.description,
+    artworkUrl: a.asset?.url,
+  };
+}
+
+/** Add the díly of `all` that `g` lacks. A rerun shares its díl's number, so numbered díly
+ *  match by number and the rest by their audio. */
+export function addMissingParts(g: SerialAcc, all: ApiEpisode[]): number {
+  const key = (p: ScrapedPart) => p.idx ?? p.media.url;
+  const have = new Set(g.episodes.map((e) => key(e.part)));
+  let added = 0;
+  for (const ep of all) {
+    const e = serialEpisode(ep);
+    if (!e || have.has(key(e.part))) continue;
+    have.add(key(e.part));
+    g.episodes.push(e);
+    added++;
+  }
+  return added;
 }
 
 /** Fold a serial's episodes into one multi-part show; serial-level fields come from the
@@ -100,7 +136,7 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
         try {
           for await (const ep of iterateEpisodes(
             ctx,
-            show.uuid,
+            { type: "shows", uuid: show.uuid },
             () => {
               fetched++;
               beat();
@@ -114,7 +150,6 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
             const since = a.since ? new Date(a.since) : undefined;
             const pub = since && !Number.isNaN(since.getTime()) ? since : undefined;
             const dur = episodeDuration(ep);
-            const idx = Number(a.part) || undefined;
             const serialId = ep.relationships?.serial?.data?.id;
 
             if (serialId) {
@@ -124,11 +159,8 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
                 serials.set(serialId, g);
               }
               g.title ??= a.mirroredSerial?.title;
-              g.episodes.push({
-                part: { idx, title: a.title, durationSec: dur, publishedAt: pub, media },
-                description: a.description,
-                artworkUrl: a.asset?.url,
-              });
+              g.totalParts ??= a.mirroredSerial?.totalParts;
+              g.episodes.push(serialEpisode(ep)!);
             } else {
               standalone.push({
                 sourceId: ep.id,
@@ -189,6 +221,28 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
           if (seen.has(show.uuid)) continue;
           seen.add(show.uuid);
           await processShow(show);
+        }
+      }
+
+      // A díl can be published days after its air date (Klíma's Sternenhoch: díl 13 is dated
+      // five days before the rest), i.e. already outside the incremental window — so read the
+      // whole serial whenever this run saw fewer díly than it has.
+      for (const g of serials.values()) {
+        if (ctx.signal?.aborted) break;
+        const seenParts = new Set(g.episodes.map((e) => e.part.idx ?? e.part.media.url)).size;
+        if (seenParts >= (g.totalParts ?? Infinity)) continue;
+        try {
+          const all: ApiEpisode[] = [];
+          for await (const ep of iterateEpisodes(ctx, { type: "serials", uuid: g.sourceId }, () => {
+            fetched++;
+            beat();
+          })) {
+            all.push(ep);
+          }
+          episodes += addMissingParts(g, all);
+        } catch (err) {
+          if (ctx.signal?.aborted) break;
+          ctx.log.warn("serial fetch failed", { serial: g.sourceId, err: String(err) });
         }
       }
 
