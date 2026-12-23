@@ -64,6 +64,15 @@ test("with nothing in store it waits for a connection and goes on from the same 
   expect(heard.at(-1)).toBe("waiting false");
 });
 
+test("what comes from the gateway is loaded with CORS, what is on the device as before", async () => {
+  reachable = (tries) => ["https://ipfs.rozhlas.org/ipfs/a", "blob:a"][tries]!;
+  const modes: unknown[] = [];
+  audio.plays = () => (modes.push((audio as any).crossOrigin), false);
+  audio.breakDown();
+  await pauses(3);
+  expect(modes.slice(0, 2)).toEqual(["anonymous", null]);
+});
+
 test("moved while it waits, it goes on from the new place", async () => {
   reachable = () => null;
   audio.breakDown();
@@ -72,6 +81,43 @@ test("moved while it waits, it goes on from the new place", async () => {
   expect(rescue.at()).toBe(500);
   reachable = () => "gateway";
   await pauses(1);
+  expect(audio.currentTime).toBe(502);
+});
+
+test("moved just before it broke down, it goes on from the new place", async () => {
+  audio.currentTime = 700;
+  audio.seeking = true;
+  audio.say("seeking"); // what is there hasn't come yet
+  audio.breakDown();
+  audio.seeking = false;
+  await pauses(1);
+  expect(audio.currentTime).toBe(702);
+});
+
+test("a browser that gets it going by itself isn't disturbed, one that doesn't is helped", async () => {
+  audio.say("waiting");
+  rescue.start(); // as after 12 s of silence
+  await moment(50);
+  audio.say("progress"); // the browser has got through
+  await moment(2700);
+  expect(audio.loads).toEqual([]);
+  audio.sound();
+  await moment();
+  expect([audio.currentTime, heard.at(-1)]).toEqual([102, "waiting false"]);
+  audio.say("waiting");
+  rescue.start();
+  await moment(2700);
+  expect(audio.loads).toEqual(["gateway"]);
+  expect(audio.currentTime).toBe(104);
+}, 8000);
+
+test("moved again before the last place came, it's loaded anew", async () => {
+  audio.readyState = 1;
+  audio.say("waiting");
+  rescue.moveTo(500);
+  rescue.start(); // as after 12 s of silence
+  await moment(50);
+  expect(audio.loads).toEqual(["gateway"]);
   expect(audio.currentTime).toBe(502);
 });
 

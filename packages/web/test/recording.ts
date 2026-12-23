@@ -49,10 +49,12 @@ export class Recording extends EventTarget {
   async load() {
     this.loads.push(this.src);
     Object.assign(this, { error: null, paused: true, ended: false, readyState: 0 });
+    const elsewhere = this.currentTime > 0;
     this.currentTime = 0;
     const nth = this.loads.length;
     const plays = await this.plays(this.src);
     if (nth !== this.loads.length) return; // another one is in it by now
+    if (elsewhere) this.say("timeupdate"); // browsers tell, though nothing is there yet
     if (!plays) return this.breakDown();
     this.readyState = 1;
     this.say("loadedmetadata");

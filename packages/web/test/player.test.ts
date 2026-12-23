@@ -60,6 +60,15 @@ test("what was pressed last plays, not what came last", async () => {
   expect(now()).toEqual({ file: b, sounds: true });
 });
 
+test("another show goes on from where it was left, not from the beginning", async () => {
+  await playFromSlug(a, RESUME);
+  audio.goOn(300);
+  await playFromSlug(b, RESUME);
+  await playFromSlug(a, RESUME);
+  await moment();
+  expect([now().file, audio.currentTime]).toEqual([a, 304]);
+});
+
 test("paused while a show is on its way, it stays quiet", async () => {
   await playFromSlug(a, RESUME);
   slow = { [b]: 40 };
@@ -177,7 +186,8 @@ test("with no connection a show's button plays a díl that is here, not the one 
   );
   await findLocal([url(`${m}2`)]);
   nav.onLine = signal = false;
-  Object.assign(audio, { readyState: 1, plays: (src: string) => src.startsWith("blob:") });
+  audio.plays = (src) => src.startsWith("blob:");
+  audio.breakQuietly(); // though it says that it has something to play
   await playFromSlug(m, RESUME);
   await moment();
   expect(audio.src).toStartWith("blob:");

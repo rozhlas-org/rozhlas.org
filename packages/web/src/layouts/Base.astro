@@ -69,7 +69,9 @@ const jsonLd = {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="preconnect" href={API_BASE} crossorigin />
+    {/* the covers and, with CORS, the recordings: browsers keep these apart */}
     <link rel="preconnect" href="https://ipfs.rozhlas.org" />
+    <link rel="preconnect" href="https://ipfs.rozhlas.org" crossorigin />
     <title>{fullTitle}</title>
     <meta name="description" content={desc} />
     <link rel="canonical" href={canonical} />

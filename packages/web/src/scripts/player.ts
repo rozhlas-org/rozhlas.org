@@ -39,7 +39,7 @@ import {
   type QueuePart,
 } from "./queue.ts";
 import { logListen } from "./history.ts";
-import { wireRescue, type Rescue } from "./rescue.ts";
+import { put, wireRescue, type Rescue } from "./rescue.ts";
 import { locked } from "./auth.ts";
 
 interface Track {
@@ -440,7 +440,7 @@ export async function playFromSlug(slug: string, idx: string | number, seekSec?:
   // The show in the player needs no looking up, and pressing what plays stops it.
   if (q?.slug === slug) {
     const current = q.parts[q.index]!;
-    const now = q.parts.filter((p) => canPlay(p.streamUrl) || (p === current && audio.readyState > 2));
+    const now = q.parts.filter((p) => canPlay(p.streamUrl) || (p === current && audio.readyState > 2 && !audio.error));
     const want = idx !== RESUME ? idx : wanted ? current.idx : now[resumeStartIndex(slug, now)]?.idx;
     if (String(want) === String(current.idx)) {
       if (from != null) goTo(from);
@@ -601,7 +601,7 @@ function syncPlayState(): void {
 let slowLoad: ReturnType<typeof setTimeout> | undefined;
 /** Show that it's still loading, and say it if it takes long: a pause icon over silence looks broken. */
 function syncBuffering(): void {
-  const on = wanted && (audio.paused || audio.readyState < 3);
+  const on = wanted && (audio.paused || audio.readyState < 3 || nowEl.dataset.waiting === "1");
   if (on === bar.classList.contains("is-buffering")) return;
   bar.classList.toggle("is-buffering", on);
   clearTimeout(slowLoad);
@@ -648,8 +648,7 @@ function load(autoplay: boolean, from: number | null = null): void {
   // next díl shows "playing" but never buffers. Buffer eagerly whenever we mean to play.
   if (autoplay) audio.preload = "auto";
   ranOn = 0;
-  audio.src = local(t.streamUrl);
-  audio.load();
+  put(audio, local(t.streamUrl));
   rescue.moveTo(from);
   const lines = trackLines();
   titleLink.textContent = lines.title;
@@ -669,16 +668,12 @@ function load(autoplay: boolean, from: number | null = null): void {
     onShow();
   }
   const dur = t.durationSec ?? 0;
+  const left = getProgress(pkey(q.slug, t.idx));
   showLength(dur);
+  showPosition(from ?? (left && !left.done ? left.t : 0), dur); // it may take long to come
   if (autoplay) {
-    showPosition(0, dur);
     play();
     void api.recordPlay(q.slug); // count a play per track start (knows the slug)
-  } else {
-    // Restored after a reload: reflect the saved resume position right away.
-    const saved = getProgress(pkey(q.slug, t.idx));
-    const pos = saved && !saved.done ? saved.t : 0;
-    showPosition(pos, dur);
   }
   syncNowPlaying();
   if (queuePanelOpen()) renderQueuePanel(); // refresh the "Nyní hraje" row
