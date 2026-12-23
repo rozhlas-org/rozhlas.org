@@ -29,7 +29,7 @@ import { clearHistory } from "./history.ts";
 import { clearFavourites, toggleFavourite } from "./favourites.ts";
 import { setIcon } from "./icons.ts";
 import { closePlayer, initPlayer, syncNowPlaying } from "./player.ts";
-import { followPlayer, loadResumeCovers, wireResume } from "./resume.ts";
+import { followPlayer, mountResume, wireResume } from "./resume.ts";
 import { clearSearches, wireSearches } from "./searches.ts";
 import { calm } from "./motion.ts";
 import { wireTranscript } from "./transcript.ts";
@@ -170,7 +170,7 @@ async function render(y = 0, control?: string): Promise<void> {
     if (mine !== token) return;
     if (mine > 1) moveFocus(control); // not on the first load, where nobody has moved yet
     finishShow(); // tint the show page after its cover
-    loadResumeCovers();
+    mountResume();
     void loadSimilar(); // lazily fill "Podobné pořady" if this view has the mount
     void mountOffline(); // lazily fill the detail page's download control
     document.getElementById("auth-pw")?.focus(); // /auth: focus the password field

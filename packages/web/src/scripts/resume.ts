@@ -58,8 +58,23 @@ export function resumeSection(): string {
   );
 }
 
-/** History from before covers were stored has none; look those few up after the page is drawn. */
-export function loadResumeCovers(): void {
+/** After the page is drawn. */
+export function mountResume(): void {
+  loadCovers();
+  // A quick swipe looks like a flick of the page to Chrome, though nothing scrolls, and the next
+  // tap ("Vrátit", play) would only stop it. Taking the moves prevents that. It has to be on the
+  // list: on the whole document it would hold up all scrolling.
+  document.querySelector<HTMLElement>(".resume")?.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.cancelable && (e.target as Element).closest(".is-swiped")) e.preventDefault();
+    },
+    { passive: false },
+  );
+}
+
+/** History from before covers were stored has none; look those few up. */
+function loadCovers(): void {
   document.querySelectorAll<HTMLElement>(".resume__item").forEach(async (item) => {
     const el = item.querySelector(".cover:empty");
     const show = el && (await api.show(item.dataset.slug!).catch(() => null));
@@ -84,7 +99,7 @@ export function refreshResume(): void {
     });
     section.hidden = !now.length;
   });
-  loadResumeCovers();
+  loadCovers();
 }
 
 /** Another show is in the player. */
