@@ -150,7 +150,7 @@ export function wireRescue(audio: HTMLAudioElement, d: Deps): Rescue {
 
   // after progress.ts, which goes to where it was left
   audio.addEventListener("loadedmetadata", () => {
-    if (place != null) audio.currentTime = Math.min(place, audio.duration - 0.5);
+    if (place != null) audio.currentTime = Math.min(place, (audio.duration || Infinity) - 0.5);
   });
   audio.addEventListener("waiting", watch);
   audio.addEventListener("stalled", watch);

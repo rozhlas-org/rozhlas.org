@@ -201,6 +201,13 @@ test("Safari forgets the place when it breaks down, and it goes on from there al
   expect(audio.currentTime).toBe(302);
 });
 
+test("a length that isn't known yet doesn't send it to the beginning", async () => {
+  audio.duration = 0; // Safari's, when the metadata come
+  audio.breakDown();
+  await pauses(1);
+  expect(audio.currentTime).toBe(102);
+});
+
 test("one that has just been put in starts where it was left, or where it's told to", async () => {
   rescue.moveTo(null);
   audio.addEventListener("loadedmetadata", () => {}, { once: true });

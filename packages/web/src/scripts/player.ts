@@ -1145,8 +1145,8 @@ export function initPlayer(showChanged: () => void): void {
       logListen({ slug: q.slug, title: q.showTitle, showName: q.programme, idx: t.idx, partTitle: t.title, next: t.next, artworkUrl: q.artwork });
     }
   });
-  // The catalogue's length can be a few seconds off; the file itself knows.
-  audio.addEventListener("loadedmetadata", () => showLength(audio.duration));
+  // The catalogue's length can be a few seconds off; the file itself knows, in Safari a bit later.
+  audio.addEventListener("durationchange", () => audio.duration && showLength(audio.duration));
   let broke = -Infinity;
   audio.addEventListener("error", (e) => (broke = e.timeStamp));
   // Also when it wasn't our button: headphones pulled out, a call, the browser's own controls.

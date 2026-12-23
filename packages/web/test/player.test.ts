@@ -69,6 +69,16 @@ test("another show goes on from where it was left, not from the beginning", asyn
   expect([now().file, audio.currentTime]).toEqual([a, 304]);
 });
 
+test("the slider reaches the end also when the length is known late", async () => {
+  audio.duration = 0;
+  await playFromSlug(a, RESUME);
+  await moment();
+  audio.duration = 1200;
+  audio.say("durationchange");
+  expect(el("player-seek").max).toBe("1200");
+  audio.duration = 1000;
+});
+
 test("paused while a show is on its way, it stays quiet", async () => {
   await playFromSlug(a, RESUME);
   slow = { [b]: 40 };
