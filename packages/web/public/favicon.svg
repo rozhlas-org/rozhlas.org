@@ -1,9 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="10" fill="#111111"/>
-  <!-- broadcast waves -->
-  <g fill="none" stroke="#00aeef" stroke-width="4" stroke-linecap="round">
-    <path d="M20 38 a14 14 0 0 1 24 0"/>
-    <path d="M14 42 a22 22 0 0 1 36 0"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="8" fill="#0e212e"/>
+  <g fill="none" stroke-linecap="round">
+    <path stroke="#00aeef" stroke-width="2" d="M6 10v12M11 13v6M21 13v6M26 10v12"/>
+    <path stroke="#ff3d94" stroke-width="3" d="M16 6v20"/>
   </g>
-  <circle cx="32" cy="44" r="5" fill="#ec008c"/>
 </svg>

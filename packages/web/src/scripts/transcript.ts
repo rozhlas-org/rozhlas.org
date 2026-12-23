@@ -5,14 +5,10 @@
 
 import { api, type ShowTranscriptPart } from "./api.ts";
 import { attr, esc, formatDuration } from "./format.ts";
+import { icon } from "./icons.ts";
 import { authActive, isAuthed, withUnlock } from "./auth.ts";
 
 const cache = new Map<string, ShowTranscriptPart[]>();
-
-// Tiny inline glyphs (no icon font) — stroke uses currentColor so they invert.
-const LINK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 15l6-6M11 6l1-1a4 4 0 0 1 6 6l-1 1M13 18l-1 1a4 4 0 0 1-6-6l1-1"/></svg>`;
-const LOCK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>`;
-const SHARE_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.8l7.6-4.4M8.2 13.2l7.6 4.4"/></svg>`;
 
 /** Copy text with a secure-context clipboard API, falling back to execCommand. */
 async function copyText(text: string): Promise<boolean> {
@@ -39,23 +35,24 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** Tiny share row (copy-link + native share) — rendered under the transcript toggle
- *  by views.showView so it's always visible without expanding the transcript. */
+/** Small share row (copy the link, the system's share sheet), always visible on a show's page. */
 export function shareRow(slug: string): string {
   const url = `${location.origin}/show/${encodeURIComponent(slug)}`;
-  const copy = `<button class="tx-share__btn" type="button" data-share-copy data-url="${attr(url)}" aria-label="Kopírovat odkaz" title="Kopírovat odkaz">${LINK_SVG}<span class="tx-share__lbl">Odkaz</span></button>`;
+  const btn = (attrs: string, ico: string, label: string) =>
+    `<button class="btn btn--quiet" type="button" ${attrs}>${ico}<span>${label}</span></button>`;
+  const copy = btn(`data-share-copy data-url="${attr(url)}"`, icon("link", "icon--s"), "Kopírovat odkaz");
   // Native share only where the OS sheet exists (mobile) — no dead button on desktop.
   const native =
     typeof navigator !== "undefined" && "share" in navigator
-      ? `<button class="tx-share__btn" type="button" data-share-native data-url="${attr(url)}" aria-label="Sdílet" title="Sdílet">${SHARE_SVG}<span class="tx-share__lbl">Sdílet</span></button>`
+      ? btn(`data-share-native data-url="${attr(url)}"`, icon("share", "icon--s"), "Sdílet")
       : "";
   // Gate on + this device unlocked → offer the link "s odemčením": when pressed, both
   // buttons above share a URL that unlocks playback for the recipient straight away.
   const unlock =
     authActive() && isAuthed()
-      ? `<button class="tx-share__btn tx-share__unlock" type="button" data-share-unlock aria-pressed="false" title="Odkaz příjemci rovnou odemkne přehrávání">${LOCK_SVG}<span class="tx-share__lbl">Odemčený</span></button>`
+      ? btn(`data-share-unlock aria-pressed="false" title="Kdo odkaz otevře, může rovnou přehrávat"`, icon("unlock", "icon--s"), "Odemčený")
       : "";
-  return `<div class="transcript-share" aria-label="Sdílet">${copy}${native}${unlock}</div>`;
+  return `<div class="share" role="group" aria-label="Sdílení">${copy}${native}${unlock}</div>`;
 }
 
 /** Clickable, timestamped segments for one part's transcript text. */
@@ -72,7 +69,7 @@ function renderSegments(slug: string, p: ShowTranscriptPart): string {
 }
 
 function renderTranscript(slug: string, parts: ShowTranscriptPart[]): string {
-  if (!parts.length) return `<p class="empty">Přepis není k dispozici.</p>`;
+  if (!parts.length) return `<p class="muted">Přepis není k dispozici.</p>`;
   // Single audio (or only one díl transcribed) → just the text, no submenu.
   if (parts.length === 1) {
     return `<div class="transcript-part">${renderSegments(slug, parts[0]!)}</div>`;
@@ -83,7 +80,7 @@ function renderTranscript(slug: string, parts: ShowTranscriptPart[]): string {
   const nav = parts
     .map(
       (p, i) =>
-        `<button class="transcript-nav__item${i === 0 ? " is-active" : ""}" type="button" role="tab" aria-selected="${i === 0}" data-panel="${i}">${esc(label(p))}</button>`,
+        `<button class="chip transcript-nav__item${i === 0 ? " is-active" : ""}" type="button" role="tab" aria-selected="${i === 0}" data-panel="${i}">${esc(label(p))}</button>`,
     )
     .join("");
   const panels = parts
@@ -92,7 +89,7 @@ function renderTranscript(slug: string, parts: ShowTranscriptPart[]): string {
         `<div class="transcript-panel" data-panel="${i}"${i === 0 ? "" : " hidden"}>${renderSegments(slug, p)}</div>`,
     )
     .join("");
-  return `<div class="transcript-nav" role="tablist" aria-label="Díly přepisu">${nav}</div><div class="transcript-panels">${panels}</div>`;
+  return `<div class="chips transcript-nav" role="tablist" aria-label="Díly přepisu">${nav}</div><div class="transcript-panels">${panels}</div>`;
 }
 
 /** Install the delegated handlers once at startup. */
@@ -102,18 +99,19 @@ export function wireTranscript(): void {
     if (!btn) return;
     const body = btn.closest(".transcript")?.querySelector<HTMLElement>(".transcript-body");
     const slug = btn.dataset.slug;
-    if (!body || !slug) return;
+    const label = btn.querySelector("span");
+    if (!body || !slug || !label) return;
 
     // Already rendered → just toggle visibility.
     if (body.dataset.loaded) {
       const open = !body.hidden;
       body.hidden = open;
       btn.setAttribute("aria-expanded", String(!open));
-      btn.textContent = open ? "Zobrazit přepis" : "Skrýt přepis";
+      label.textContent = open ? "Zobrazit přepis" : "Skrýt přepis";
       return;
     }
 
-    btn.textContent = "Načítám…";
+    label.textContent = "Načítám…";
     btn.disabled = true;
     try {
       let parts = cache.get(slug);
@@ -125,11 +123,11 @@ export function wireTranscript(): void {
       body.dataset.loaded = "1";
       body.hidden = false;
       btn.setAttribute("aria-expanded", "true");
-      btn.textContent = "Skrýt přepis";
+      label.textContent = "Skrýt přepis";
     } catch {
-      body.innerHTML = `<p class="notice">Přepis se nepodařilo načíst.</p>`;
+      body.innerHTML = `<p class="muted">Přepis se nepodařilo načíst.</p>`;
       body.hidden = false;
-      btn.textContent = "Zobrazit přepis";
+      label.textContent = "Zkusit znovu";
     } finally {
       btn.disabled = false;
     }
@@ -164,7 +162,7 @@ export function wireTranscript(): void {
     }
     const b = t.closest<HTMLButtonElement>("[data-share-copy],[data-share-native]");
     if (!b) return;
-    const unlocked = b.closest(".transcript-share")?.querySelector('[data-share-unlock][aria-pressed="true"]');
+    const unlocked = b.closest(".share")?.querySelector('[data-share-unlock][aria-pressed="true"]');
     const base = b.dataset.url ?? location.href;
     const url = unlocked ? withUnlock(base) : base;
     if (b.hasAttribute("data-share-native")) {
@@ -176,14 +174,9 @@ export function wireTranscript(): void {
       return;
     }
     if (await copyText(url)) {
-      const lbl = b.querySelector<HTMLElement>(".tx-share__lbl");
-      const prev = lbl?.textContent ?? "";
-      if (lbl) lbl.textContent = "Zkopírováno ✓";
-      b.classList.add("is-done");
-      setTimeout(() => {
-        if (lbl) lbl.textContent = prev;
-        b.classList.remove("is-done");
-      }, 1500);
+      const lbl = b.querySelector("span")!;
+      lbl.textContent = "Zkopírováno";
+      setTimeout(() => (lbl.textContent = "Kopírovat odkaz"), 1500);
     }
   });
 

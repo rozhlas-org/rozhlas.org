@@ -6,14 +6,17 @@
 
 import { api, type ShowTranscriptPart } from "./api.ts";
 import { esc } from "./format.ts";
+import { icon } from "./icons.ts";
 
 interface Deps {
   audio: HTMLAudioElement;
   /** The currently-loaded track, or null when idle. */
   getCurrent: () => { slug: string; partIdx: string | number } | null;
   seekTo: (sec: number) => void;
-  /** Close the queue panel — the two panels are mutually exclusive. */
+  /** Close the queue panel (the two are mutually exclusive) and the phone's full screen. */
   onBeforeOpen: () => void;
+  /** The panel was opened or closed. */
+  onToggled: () => void;
 }
 
 let d: Deps;
@@ -46,8 +49,8 @@ export function initPlayerTranscript(deps: Deps): void {
   // Delegated panel clicks: close · re-engage follow · seek to a line.
   panel.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
-    if (t.closest(".transcript-pop__close")) return closeTranscript(true);
-    if (t.closest(".transcript-pop__follow")) return engageFollow();
+    if (t.closest(".transcript__close")) return closeTranscript(true);
+    if (t.closest(".follow")) return engageFollow();
     const seg = t.closest<HTMLElement>(".ptx-seg");
     if (seg && seg.dataset.start != null) {
       d.seekTo(Number(seg.dataset.start));
@@ -70,8 +73,10 @@ export function closeTranscript(returnFocus = false): void {
   if (!panel || panel.hidden) return;
   panel.hidden = true;
   toggleBtn?.setAttribute("aria-expanded", "false");
+  d.onToggled();
   if (resumeTimer) clearTimeout(resumeTimer);
-  if (returnFocus) toggleBtn?.focus();
+  // On a phone the toggle is inside the (now closed) full screen; its compact row opens it.
+  if (returnFocus) (toggleBtn?.offsetParent ? toggleBtn : document.getElementById("player-open"))?.focus();
 }
 
 export async function openTranscript(): Promise<void> {
@@ -79,6 +84,7 @@ export async function openTranscript(): Promise<void> {
   d.onBeforeOpen(); // close the queue (mutual exclusivity)
   panel.hidden = false;
   toggleBtn?.setAttribute("aria-expanded", "true");
+  d.onToggled();
   await renderCurrent();
 }
 
@@ -120,7 +126,7 @@ function pauseFollow(): void {
 }
 
 function label(partIdx: string | number): string {
-  return String(partIdx) === "single" ? "Přepis" : `Přepis · ${partIdx}. díl`;
+  return String(partIdx) === "single" ? "Přepis" : `Přepis, ${partIdx}. díl`;
 }
 
 function pickPart(parts: ShowTranscriptPart[], partIdx: string | number): ShowTranscriptPart | undefined {
@@ -130,10 +136,10 @@ function pickPart(parts: ShowTranscriptPart[], partIdx: string | number): ShowTr
 
 function shell(title: string, inner: string): string {
   return (
-    `<div class="transcript-pop__head"><span class="transcript-pop__title">${esc(title)}</span>` +
-    `<button class="transcript-pop__close" type="button" aria-label="Zavřít přepis" title="Zavřít přepis">✕</button></div>` +
-    `<div class="transcript-pop__body">${inner}</div>` +
-    `<button class="transcript-pop__follow" type="button" hidden>↓ Skok na aktuální</button>`
+    `<div class="panel__head"><h2>${esc(title)}</h2>` +
+    `<button class="icon-btn transcript__close" type="button" aria-label="Zavřít přepis" title="Zavřít přepis">${icon("close")}</button></div>` +
+    `<div class="panel__body">${inner}</div>` +
+    `<button class="btn follow" type="button" hidden>${icon("arrow-down", "icon--s")}Na aktuální místo</button>`
   );
 }
 
@@ -141,8 +147,8 @@ function shell(title: string, inner: string): string {
 function paint(html: string): void {
   if (!panel) return;
   panel.innerHTML = html;
-  bodyEl = panel.querySelector(".transcript-pop__body");
-  followPill = panel.querySelector(".transcript-pop__follow");
+  bodyEl = panel.querySelector(".panel__body");
+  followPill = panel.querySelector(".follow");
   if (bodyEl) {
     bodyEl.addEventListener("wheel", pauseFollow, { passive: true });
     bodyEl.addEventListener("touchmove", pauseFollow, { passive: true });
@@ -158,11 +164,11 @@ async function renderCurrent(): Promise<void> {
 
   const cur = d.getCurrent();
   if (!cur) {
-    paint(shell("Přepis", `<p class="transcript-pop__empty">Nic nehraje.</p>`));
+    paint(shell("Přepis", `<p class="panel__empty">Nic nehraje.</p>`));
     return;
   }
   const mine = ++renderToken;
-  paint(shell(label(cur.partIdx), `<p class="transcript-pop__empty">Načítám…</p>`));
+  paint(shell(label(cur.partIdx), `<p class="panel__empty">Načítám…</p>`));
   try {
     let parts = cache.get(cur.slug);
     if (!parts) {
@@ -172,19 +178,19 @@ async function renderCurrent(): Promise<void> {
     if (mine !== renderToken) return; // a track change superseded this render
     const part = pickPart(parts, cur.partIdx);
     if (!part || !(part.segments.length || part.text.trim())) {
-      paint(shell(label(cur.partIdx), `<p class="transcript-pop__empty">Přepis tohoto dílu zatím není k dispozici.</p>`));
+      paint(shell(label(cur.partIdx), `<p class="panel__empty">Tahle nahrávka zatím přepis nemá.</p>`));
       return;
     }
     const segs = part.segments.length ? part.segments : [{ start: 0, end: 0, text: part.text }];
     const spans = segs
       .map((s) => `<span class="ptx-seg" data-start="${Math.max(0, Math.floor(s.start))}">${esc(s.text)} </span>`)
       .join("");
-    paint(shell(label(cur.partIdx), `<p class="transcript-pop__text">${spans}</p>`));
+    paint(shell(label(cur.partIdx), `<p class="ptx">${spans}</p>`));
     segEls = [...panel!.querySelectorAll<HTMLElement>(".ptx-seg")];
     segStarts = segEls.map((el) => Number(el.dataset.start));
     transcriptOnTime(d.audio.currentTime); // highlight from where playback is now
   } catch {
     if (mine !== renderToken) return;
-    paint(shell(label(cur.partIdx), `<p class="transcript-pop__empty">Přepis se nepodařilo načíst.</p>`));
+    paint(shell(label(cur.partIdx), `<p class="panel__empty">Přepis se nepodařilo načíst. Zavřete ho a otevřete znovu.</p>`));
   }
 }

@@ -3,6 +3,8 @@
 // data-theme on <html> and persists. A pre-paint inline script in Base.astro applies
 // the stored choice before first paint (no flash); this wires the toggle + live updates.
 
+import type { IconName } from "./icons.ts";
+
 const KEY = "rozhlas:theme";
 type Pref = "system" | "light" | "dark";
 
@@ -21,10 +23,10 @@ function effectiveDark(p: Pref): boolean {
   return p === "dark" || (p === "system" && !!darkMQ?.matches);
 }
 
-const LABELS: Record<Pref, { icon: string; title: string; aria: string }> = {
-  system: { icon: "◐", title: "Motiv: podle systému", aria: "Motiv: podle systému. Přepnout na světlý." },
-  light: { icon: "☀", title: "Motiv: světlý", aria: "Motiv: světlý. Přepnout na tmavý." },
-  dark: { icon: "☾", title: "Motiv: tmavý", aria: "Motiv: tmavý. Přepnout podle systému." },
+const LABELS: Record<Pref, { icon: IconName; title: string; aria: string }> = {
+  system: { icon: "auto", title: "Motiv: podle systému", aria: "Motiv: podle systému. Přepnout na světlý." },
+  light: { icon: "sun", title: "Motiv: světlý", aria: "Motiv: světlý. Přepnout na tmavý." },
+  dark: { icon: "moon", title: "Motiv: tmavý", aria: "Motiv: tmavý. Přepnout podle systému." },
 };
 
 function apply(p: Pref): void {
@@ -33,11 +35,11 @@ function apply(p: Pref): void {
   else root.dataset.theme = p;
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute("content", effectiveDark(p) ? "#161616" : "#ffffff");
+    ?.setAttribute("content", effectiveDark(p) ? "#0a131a" : "#fafdfe");
   const btn = document.getElementById("theme-toggle");
   if (btn) {
     const l = LABELS[p];
-    btn.textContent = l.icon;
+    btn.querySelector("use")?.setAttribute("href", `#i-${l.icon}`);
     btn.setAttribute("title", l.title);
     btn.setAttribute("aria-label", l.aria);
   }
