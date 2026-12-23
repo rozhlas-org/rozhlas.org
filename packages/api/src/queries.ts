@@ -1,5 +1,14 @@
 import { and, asc, desc, eq, inArray, isNull, isNotNull, sql, count } from "drizzle-orm";
-import { config, db, schema, toFtsQuery, getEmbedding, getShowTranscriptEmbedding } from "@rozhlas/core";
+import {
+  config,
+  db,
+  schema,
+  toFtsQuery,
+  getEmbedding,
+  getShowTranscriptEmbedding,
+  isSubtitleCredit,
+  stripSubtitleCredits,
+} from "@rozhlas/core";
 import { knnShowsAsync, knnShowsByTranscriptAsync } from "./vec-pool.ts";
 
 const { shows, showParts, audioFiles, artworks, people, showPeople, categories, showCategories, sources, transcripts, selections, selectionItems, categoryGroups, categoryGroupProgrammes, recommendations } =
@@ -977,8 +986,8 @@ export async function adminSetGroupProgrammes(groupId: number, programmes: strin
 // distances run p50≈0.70, p90≈0.87, p99≈0.93 — so this is a gentle floor that
 // trims only genuine outliers (their section just shows fewer/no cards) without
 // emptying normal ones.
-const SIMILAR_MAX_DISTANCE = 0.95; // metadata (vec_shows) space — 4th-nbr p50≈0.70, p90≈0.87
-// Pooled-transcript (vec_show_transcripts) space. Calibrated on the live corpus: its 4th-nbr
+const SIMILAR_MAX_DISTANCE = 0.95; // metadata space — 4th-nbr p50≈0.70, p90≈0.87
+// Pooled-transcript space. Calibrated on the live corpus: its 4th-nbr
 // distances track the metadata space almost exactly (p50≈0.71, p90≈0.88, p99≈0.99) — the
 // centroids stay discriminative — so the same ~p99 cutoff applies.
 const SIMILAR_TX_MAX_DISTANCE = 0.95;
@@ -1024,8 +1033,8 @@ async function sameAuthorShows(showId: number, author: string, metaVec: Float32A
 
 /**
  * Shows most similar to `showId`, fusing local legs via Reciprocal Rank Fusion: the metadata
- * embedding (vec_shows), the pooled transcript-content embedding (vec_show_transcripts) and
- * other works by the same title-author. No embedding API call. Then in JS: drop the show
+ * embedding, the pooled transcript-content embedding and other works by the same
+ * title-author. No embedding API call. Then in JS: drop the show
  * itself, non-streamable shows and duplicate titles; prefer ≤2 per programme (cross-programme
  * discovery) — but backfill from the capped ones rather than return a short list. [] if no leg
  * has hits.
@@ -1097,11 +1106,14 @@ export async function similarShows(showId: number, limit = 8): Promise<ShowListI
   return out.concat(capped.slice(0, limit - out.length));
 }
 
+// Counting isn't an edit: keep updatedAt (the sitemap's lastmod), which Drizzle would bump.
+const sameUpdatedAt = { updatedAt: sql`${shows.updatedAt}` };
+
 /** Increment the play counter for a show (fire-and-forget beacon target). */
 export async function incrementPlays(slug: string): Promise<void> {
   await db
     .update(shows)
-    .set({ plays: sql`${shows.plays} + 1` })
+    .set({ plays: sql`${shows.plays} + 1`, ...sameUpdatedAt })
     .where(eq(shows.slug, slug));
 }
 
@@ -1109,7 +1121,7 @@ export async function incrementPlays(slug: string): Promise<void> {
 export async function incrementDisplays(slug: string): Promise<void> {
   await db
     .update(shows)
-    .set({ displays: sql`${shows.displays} + 1` })
+    .set({ displays: sql`${shows.displays} + 1`, ...sameUpdatedAt })
     .where(eq(shows.slug, slug));
 }
 
@@ -1219,9 +1231,9 @@ export async function getShowTranscripts(slug: string): Promise<ShowTranscriptPa
   return rows.map((r) => ({
     partIdx: r.partIdx ?? null,
     lang: r.lang,
-    text: r.text,
+    text: stripSubtitleCredits(r.text),
     segments: r.segmentsJson
-      ? (JSON.parse(r.segmentsJson) as { start: number; end: number; text: string }[])
+      ? (JSON.parse(r.segmentsJson) as ShowTranscriptPart["segments"]).filter((s) => !isSubtitleCredit(s.text))
       : [],
   }));
 }

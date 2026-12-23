@@ -48,12 +48,34 @@ function episodeMedia(ep: ApiEpisode): MediaSource | undefined {
 interface SerialAcc {
   sourceId: string;
   showName: string;
-  title: string;
-  description?: string;
-  descPart: number; // part number the description came from (prefer the earliest)
-  publishedAt?: Date;
-  artworkUrl?: string;
-  parts: ScrapedPart[];
+  title?: string; // the serial's own title, when the API links it
+  episodes: { part: ScrapedPart; description?: string; artworkUrl?: string }[];
+}
+
+/** Numbered díly in order, then unnumbered ones by air date. */
+function byPosition(a: ScrapedPart, b: ScrapedPart): number {
+  const idx = (a.idx ?? Infinity) - (b.idx ?? Infinity);
+  return idx || (a.publishedAt?.getTime() ?? 0) - (b.publishedAt?.getTime() ?? 0); // Infinity − Infinity = NaN → by date
+}
+
+/** Fold a serial's episodes into one multi-part show; serial-level fields come from the
+ *  earliest díl that has them. */
+export function serialToShow(g: SerialAcc): ScrapedShow {
+  const eps = g.episodes.sort((a, b) => byPosition(a.part, b.part));
+  const parts = eps.map((e) => e.part);
+  const aired = parts.map((p) => p.publishedAt).filter((d): d is Date => !!d);
+  return {
+    sourceId: g.sourceId,
+    title: g.title ?? parts[0]?.title ?? "(untitled)",
+    description: eps.find((e) => e.description)?.description,
+    showName: g.showName,
+    publishedAt: aired.length ? new Date(Math.max(...aired.map(Number))) : undefined,
+    durationSec: parts.reduce((n, p) => n + (p.durationSec ?? 0), 0) || undefined,
+    artworkUrl: eps.find((e) => e.artworkUrl)?.artworkUrl,
+    parts,
+    partial: parts[0]?.idx !== 1,
+    raw: { serial: g.sourceId, parts: parts.length },
+  };
 }
 
 export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
@@ -92,30 +114,21 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
             const since = a.since ? new Date(a.since) : undefined;
             const pub = since && !Number.isNaN(since.getTime()) ? since : undefined;
             const dur = episodeDuration(ep);
-            const idx = a.part != null ? Number(a.part) : undefined;
+            const idx = Number(a.part) || undefined;
             const serialId = ep.relationships?.serial?.data?.id;
 
             if (serialId) {
               let g = serials.get(serialId);
               if (!g) {
-                g = {
-                  sourceId: serialId,
-                  showName: show.name,
-                  title: a.mirroredSerial?.title ?? a.title ?? "(untitled)",
-                  descPart: Infinity,
-                  parts: [],
-                };
+                g = { sourceId: serialId, showName: show.name, episodes: [] };
                 serials.set(serialId, g);
               }
-              const partIdx = idx ?? g.parts.length + 1;
-              g.parts.push({ idx: partIdx, title: a.title, durationSec: dur, publishedAt: pub, media });
-              // Serial-level description: take it from the earliest part that has one.
-              if (a.description && partIdx < g.descPart) {
-                g.description = a.description;
-                g.descPart = partIdx;
-              }
-              if (pub && (!g.publishedAt || pub > g.publishedAt)) g.publishedAt = pub;
-              if (!g.artworkUrl && a.asset?.url) g.artworkUrl = a.asset.url;
+              g.title ??= a.mirroredSerial?.title;
+              g.episodes.push({
+                part: { idx, title: a.title, durationSec: dur, publishedAt: pub, media },
+                description: a.description,
+                artworkUrl: a.asset?.url,
+              });
             } else {
               standalone.push({
                 sourceId: ep.id,
@@ -180,17 +193,7 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
       }
 
       const out: ScrapedShow[] = [
-        ...[...serials.values()].map((g) => ({
-          sourceId: g.sourceId,
-          title: g.title,
-          description: g.description,
-          showName: g.showName,
-          publishedAt: g.publishedAt,
-          durationSec: g.parts.reduce((n, p) => n + (p.durationSec ?? 0), 0) || undefined,
-          artworkUrl: g.artworkUrl,
-          parts: g.parts.sort((a, b) => a.idx - b.idx),
-          raw: { serial: g.sourceId, parts: g.parts.length },
-        })),
+        ...[...serials.values()].map(serialToShow),
         ...standalone,
       ];
       ctx.log.info("crawl done", { found: out.length, fetched, episodes });

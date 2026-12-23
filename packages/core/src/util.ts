@@ -55,6 +55,21 @@ export function cleanDescription(s?: string | null): string {
     .trim();
 }
 
+// What Whisper writes over silence and music: the credits of the subtitle files it was
+// trained on. Matched only as these exact signatures — "titulky" alone is a normal word.
+const SUBTITLE_CREDIT =
+  /(?:titulky vytvo(?:řil)? (?:johnyx|jirka kov(?:áč)?)|www\.hradeckralove\.(?:org|cz)|www\.arkance-systems\.cz)[.!…]*/giu;
+
+/** A transcript segment that is nothing but a hallucinated subtitle credit. */
+export function isSubtitleCredit(text: string): boolean {
+  return text.replace(SUBTITLE_CREDIT, "").trim() === "" && text.trim() !== "";
+}
+
+/** Remove hallucinated subtitle credits from a longer transcript text. */
+export function stripSubtitleCredits(text: string): string {
+  return text.replace(SUBTITLE_CREDIT, "").replace(/ {2,}/g, " ").trim();
+}
+
 /** Short stable hex digest — used to keep slugs unique. */
 export function shortHash(input: string, len = 6): string {
   const h = new Bun.CryptoHasher("sha256");

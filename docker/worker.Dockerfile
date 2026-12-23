@@ -3,13 +3,14 @@
 FROM oven/bun:1
 
 # ffmpeg: assembles DASH/HLS .m4s segments in the acquire-audio stage (PLAN §7).
-# python3 + faster-whisper (CTranslate2, CPU — no torch/CUDA) for the transcribe
-# stage. The large-v3 model is NOT baked in; it downloads on first use into
-# HF_HOME (a mounted volume), so the image stays lean and the model persists.
+# python3 + faster-whisper (CTranslate2, CPU — no torch/CUDA) for the `transcriber`
+# service, which runs from this image too. The model is NOT baked in; it downloads on
+# first use into HF_HOME (a mounted volume), so the image stays lean and the model
+# persists. PyAV is pinned: faster-whisper 1.2.1 can't open audio with 19.x.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/whisper-venv \
-    && /opt/whisper-venv/bin/pip install --no-cache-dir faster-whisper
+    && /opt/whisper-venv/bin/pip install --no-cache-dir faster-whisper==1.2.1 av==18.1.1
 
 WORKDIR /app
 

@@ -4,6 +4,11 @@
 > full Whisper large-v3** — $0, full quality, as a continuous background trickle. Process **newest
 > broadcast first, working back in time**, matching the main page's default order.
 
+> **Update 2026-12-23:** Groq cut the free tier to **1,800 audio-seconds an hour and 7,200 a day**,
+> per model (it was 7,200 an hour). The numbers below are the original ones. Each model now has its own
+> budget and both whisper models are used (`GROQ_STT_MODELS`); files longer than the hourly limit are
+> refused, so new ones go to local whisper in the `transcriber` container.
+
 ## Goal & shape
 - **$0**, full large-v3, runs for ~**8.6 months** at the free-tier ceiling (48 audio-h/day).
 - **Order: `publishedAt DESC` (NULLs last)** — *identical* to the main page's "Nejnovější" sort

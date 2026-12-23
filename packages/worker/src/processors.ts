@@ -1,4 +1,4 @@
-import type { Job } from "bullmq";
+import { UnrecoverableError, type Job } from "bullmq";
 import { config, createLogger, recomputeShowTranscriptEmbedding } from "@rozhlas/core";
 import { enqueue, type JobData, type QueueName } from "@rozhlas/jobs";
 import { getScraper, createScrapeCtx } from "@rozhlas/scrapers";
@@ -6,27 +6,38 @@ import {
   acquireAudio,
   discardTemp,
   makeThumbnail,
-  transcribeAudio,
-  transcriptionEnabled,
-  chunkSegments,
   groqTranscribe,
   groqEnabled,
-  GroqFileTooLargeError,
-  type Transcription,
+  GroqRateLimitError,
+  SourceGoneError,
 } from "@rozhlas/media";
 import { ipfs } from "@rozhlas/ipfs";
 import { getProvider, embedShows, embedTranscriptChunks } from "@rozhlas/embeddings";
 import * as repo from "./repo.ts";
-import {
-  groqUsedSecondsLastHour,
-  groqUsedSecondsLastDay,
-  groqRecordUsage,
-  groqHeartbeat,
-  groqInCooldown,
-  groqSetCooldown,
-} from "./groq-rate.ts";
+import { saveShow } from "./save-show.ts";
+import { groqRoom, groqRecordUsage, groqSetCooldown } from "./groq-rate.ts";
+import { held, hold, release } from "./holds.ts";
+import { storeTranscription } from "./store-transcription.ts";
 
 const log = createLogger("worker:pipeline");
+
+// A CDN that answers 429 stays angry for minutes: spread the retries over about an hour (the
+// default five are spent in 75 s). Later discover runs re-queue whatever is still missing, so
+// skip audio that already has a job waiting or running.
+const enqueueAcquire = (audioFileId: number) =>
+  enqueue(
+    "acquire-audio",
+    { audioFileId },
+    {
+      attempts: 8,
+      backoff: { type: "exponential", delay: 30_000 },
+      deduplication: { id: `acq-${audioFileId}` },
+    },
+  );
+
+// Every díl of a serial asks for the same show; wait a minute and embed it once.
+const enqueueIndex = (showId: number) =>
+  enqueue("index", { showId }, { delay: 60_000, deduplication: { id: `index-${showId}` } });
 
 // Hard ceiling for a discover crawl; on timeout the crawler returns its partial
 // results so the job always completes (no more wedged, never-ending runs).
@@ -74,31 +85,18 @@ async function discover(job: Job<JobData["discover"]>) {
       if (i % 25 === 0) {
         await job.updateProgress({ stage: "save", saved: i, total: scraped.length });
         // Yield so the worker's lock-renewal timer can fire — a tight loop of
-        // thousands of synchronous SQLite upserts would otherwise stall the job.
+        // thousands of synchronous SQLite saves would otherwise stall the job.
         await new Promise<void>((r) => setImmediate(r));
       }
-      const { showId, mirrored: isMirror } = await repo.upsertShow(sourceKey, s);
-      if (isMirror) {
-        // Already owned by another source (station mirror) — skip its audio.
-        mirrored++;
+      const saved = saveShow(sourceKey, s);
+      if (saved.mirrored) {
+        mirrored++; // already owned by another source (station mirror)
         continue;
       }
-      // Serialized shows have parts (one audio each); podcasts have a single media.
-      if (s.parts?.length) {
-        for (const part of s.parts) {
-          const { audioFileId, needsAcquire } = await repo.upsertPart(showId, part);
-          if (needsAcquire) {
-            await enqueue("acquire-audio", { audioFileId });
-            enqueued++;
-          }
-        }
-      } else if (s.media) {
-        const { audioFileId, needsAcquire } = await repo.upsertAudio(showId, s.media);
-        if (needsAcquire) {
-          await enqueue("acquire-audio", { audioFileId });
-          enqueued++;
-        }
-      }
+      for (const audioFileId of saved.acquire) await enqueueAcquire(audioFileId);
+      enqueued += saved.acquire.length;
+      if (saved.artworkId !== null) await repo.enqueueArtwork(saved.artworkId);
+      if (saved.textChanged) await enqueueIndex(saved.showId); // its embedding is of the old text
     }
     await repo.touchSourceRun(sourceKey);
     // discovered = shows seen this run; succeeded = NEW audio queued (the "diff").
@@ -164,6 +162,8 @@ async function acquire(job: Job<JobData["acquire-audio"]>) {
       retryMissing: job.data.fromReacquire,
     });
     return { path: acquired.path, sizeBytes: acquired.sizeBytes, codec: acquired.codec };
+  } catch (err) {
+    throw err instanceof SourceGoneError ? new UnrecoverableError(err.message) : err; // gone → don't retry
   } finally {
     clearTimeout(watchdog);
     if (bomb) clearTimeout(bomb);
@@ -228,6 +228,11 @@ async function acquireArtwork(job: Job<JobData["acquire-artwork"]>) {
     } finally {
       await discardTemp(thumb.path); // never keep image files on disk (same rule as audio)
     }
+  } catch (err) {
+    if (!(err instanceof SourceGoneError)) throw err;
+    // Forget the dead link: the site then shows its placeholder instead of a broken image.
+    await repo.forgetArtworkSource(artworkId);
+    return { skipped: "gone" };
   } finally {
     clearTimeout(watchdog);
   }
@@ -241,13 +246,8 @@ async function ipfsVerify(job: Job<JobData["ipfs-verify"]>) {
   const v = await ipfs.verifyStreamable(audio.ipfsCid);
   await repo.setAudioStreamable(audioFileId, v.streamable);
   if (v.streamable) {
-    await enqueue("index", { showId: audio.showId });
-    // Steady-state: transcribe newly-streamable audio as it arrives (the bulk
-    // backfill is a separate, opt-in/off-box concern — see TRANSCRIBE_BACKFILL).
-    // Skip sources flagged transcribe=false (high-volume additions we defer).
-    if (transcriptionEnabled() && (await repo.sourceTranscribes(audioFileId))) {
-      await enqueue("transcribe", { audioFileId }, { jobId: `tx-${audioFileId}`, removeOnComplete: true });
-    }
+    await enqueueIndex(audio.showId);
+    // Transcription isn't queued: both transcribers pull the newest untranscribed audio.
   }
   return v;
 }
@@ -271,115 +271,57 @@ async function reserved(name: QueueName) {
   };
 }
 
-// faster-whisper on the i7-6700 runs ~0.9× realtime, so a long episode can take
-// hours; cap generously so a genuinely stuck job still frees the slot eventually.
-const TRANSCRIBE_HARD_MS = 4 * 60 * 60_000;
-
-/** transcribe → pull pinned audio by CID, run whisper, store transcript + chunks. */
-/**
- * Persist a Transcription (from local whisper OR Groq) → chunks + FTS (trigger)
- * + queue the embed stage. Shared by both provider paths so they stay identical.
- */
-function storeTranscription(audioFileId: number, showId: number, t: Transcription) {
-  const chunks = chunkSegments(t.segments, config.TRANSCRIPT_CHUNK_CHARS);
-  const transcriptId = repo.saveTranscript(audioFileId, showId, {
-    lang: t.lang,
-    model: t.model,
-    text: t.text,
-    segmentsJson: JSON.stringify(t.segments),
-    durationSec: t.durationSec,
-    chunks,
-  });
-  // FTS is trigger-maintained on insert → keyword search works now; embed adds vectors.
-  void enqueue("embed-transcript", { transcriptId }, { jobId: `emb-${transcriptId}`, removeOnComplete: true });
-  return { transcriptId, segments: t.segments.length, chunks: chunks.length };
-}
-
-async function transcribe(job: Job<JobData["transcribe"]>) {
-  const { audioFileId } = job.data;
-  if (!transcriptionEnabled()) return { skipped: "disabled" }; // WHISPER_PYTHON unset
-  const audio = await repo.getAudio(audioFileId);
-  if (!audio?.ipfsCid) return { skipped: "no-cid" };
-  if (await repo.transcriptExists(audioFileId)) return { skipped: "already" };
-
-  const ac = new AbortController();
-  const watchdog = setTimeout(() => ac.abort(), TRANSCRIBE_HARD_MS);
-  try {
-    await job.updateProgress({ stage: "transcribe", percent: 0 });
-    const t = await transcribeAudio(ipfs.gatewayFor(audio.ipfsCid), `af${audioFileId}`, { signal: ac.signal });
-    // Re-check: a ~30-min local transcribe gives the Groq backfill (newest-first,
-    // fast) ample time to finish the same file. Skip the store instead of colliding
-    // on the unique audioFileId. (transcriptExists at job start covers the queued case.)
-    if (await repo.transcriptExists(audioFileId)) {
-      log.info("transcribe: raced by Groq, discarding result", { audioFileId });
-      return { skipped: "raced" };
-    }
-    const r = storeTranscription(audioFileId, audio.showId, t);
-    await job.updateProgress({ stage: "done", percent: 100 });
-    log.info("transcribed", { audioFileId, ...r });
-    return r;
-  } finally {
-    clearTimeout(watchdog);
-  }
-}
-
-// Groq free-tier backfill: one file per tick, newest broadcast first, self-paced
-// under the audio-seconds/hour limit. Files too large after transcode are skipped
-// in-session so the cursor advances (persistent skip is a follow-up).
+// Groq free tier: one file per tick, newest broadcast first, self-paced per model. Files over
+// its per-request limit are left to local whisper (transcriber.ts).
 const GROQ_TICK_HARD_MS = 12 * 60_000;
-const groqSkip = new Set<number>(); // oversized/failed this session — don't re-pick
+const GROQ_SKIP_MS = 7 * 86_400_000;
 
 async function groqBackfillTick(_job: Job<JobData["groq-backfill"]>) {
   if (!groqEnabled()) return { skipped: "disabled" };
-  await groqHeartbeat(); // dead-man's-switch reads this
-  if (await groqInCooldown()) return { skipped: "cooldown" }; // backing off after a 429
-  const used = await groqUsedSecondsLastHour();
-  if (used >= config.GROQ_AUDIO_SECONDS_PER_HOUR) return { skipped: "rate" };
-  // Daily ceiling, kept under Groq's free-tier cap so a continuous backlog sweep
-  // stays in bounds (the per-hour gate alone burns to the daily limit then 429s).
-  const usedDay = await groqUsedSecondsLastDay();
-  if (usedDay >= config.GROQ_AUDIO_SECONDS_PER_DAY) return { skipped: "daily-cap" };
+  for (const model of config.GROQ_STT_MODELS) {
+    const room = await groqRoom(model);
+    if (room === 0) continue;
+    const next = await repo.nextUntranscribed({
+      exclude: await held("claim", "skip:groq"),
+      maxSec: config.GROQ_AUDIO_SECONDS_PER_HOUR,
+    });
+    if (!next) return { skipped: "drained" };
+    if (next.durationSec! > room) continue; // wait for room instead of jumping to a shorter, older file
+    if (await hold("claim", next.id, GROQ_TICK_HARD_MS + 60_000)) return groqTranscribeOne(model, next);
+  }
+  return { skipped: "rate" };
+}
 
-  const next = await repo.nextUntranscribedByDate([...groqSkip]);
-  if (!next?.cid) return { skipped: "drained" };
-  // Don't blow the hourly or daily budget with this one file.
-  if (used + (next.durationSec ?? 0) > config.GROQ_AUDIO_SECONDS_PER_HOUR) return { skipped: "rate-file" };
-  if (usedDay + (next.durationSec ?? 0) > config.GROQ_AUDIO_SECONDS_PER_DAY) return { skipped: "daily-cap-file" };
-  if (await repo.transcriptExists(next.id)) return { skipped: "race" };
-
-  const ac = new AbortController();
-  const watchdog = setTimeout(() => ac.abort(), GROQ_TICK_HARD_MS);
+async function groqTranscribeOne(
+  model: string,
+  audio: NonNullable<Awaited<ReturnType<typeof repo.nextUntranscribed>>>,
+) {
+  const audioFileId = audio.id;
   try {
-    const t = await groqTranscribe(ipfs.gatewayFor(next.cid), `af${next.id}`, { signal: ac.signal });
-    if (await repo.transcriptExists(next.id)) return { skipped: "raced", audioFileId: next.id }; // local won
-    const r = storeTranscription(next.id, next.showId, t);
-    await groqRecordUsage(t.durationSec || next.durationSec || 0);
-    log.info("groq backfilled", { audioFileId: next.id, ...r });
-    return { audioFileId: next.id, ...r };
+    const t = await groqTranscribe(ipfs.gatewayFor(audio.cid), `af${audioFileId}`, {
+      model,
+      timeoutMs: GROQ_TICK_HARD_MS,
+    });
+    await groqRecordUsage(model, audio.durationSec!);
+    const r = await storeTranscription(audioFileId, audio.showId, t);
+    log.info("groq transcribed", { audioFileId, model, ...r });
+    return { audioFileId, model, ...r };
   } catch (err) {
-    if (err instanceof GroqFileTooLargeError) {
-      groqSkip.add(next.id); // multi-hour outlier — defer
-      log.warn("groq skip (too large)", { audioFileId: next.id, err: err.message });
-      return { skipped: "too-large", audioFileId: next.id };
+    if (err instanceof GroqRateLimitError) {
+      const ms = err.retryAfterMs ?? config.GROQ_COOLDOWN_MS;
+      await groqSetCooldown(model, ms);
+      log.warn("groq 429 — cooling down", { audioFileId, model, ms, err: err.message });
+      return { skipped: "429", model };
     }
-    if ((err as { status?: number }).status === 429) {
-      // Groq's token bucket refills ~7,200 audio-sec/hour; a drained bucket needs
-      // time to refill this file's worth. Use Groq's own retry-after (exact) so we
-      // wait just long enough — no early-retry 429s burning the 2,000/day request cap.
-      const ms = (err as { retryAfterMs?: number }).retryAfterMs ?? config.GROQ_COOLDOWN_MS;
-      await groqSetCooldown(ms);
-      log.warn("groq 429 — cooling down", { audioFileId: next.id, ms });
-      return { skipped: "429" };
-    }
-    groqSkip.add(next.id); // transient/odd failure — skip this session so the cursor advances
-    log.error("groq backfill failed", { audioFileId: next.id, err: String(err).slice(0, 200) });
-    return { skipped: "error", audioFileId: next.id };
+    await hold("skip:groq", audioFileId, GROQ_SKIP_MS); // let the cursor move on
+    log.error("groq failed", { audioFileId, model, err: String(err).slice(0, 500) });
+    return { skipped: "error", audioFileId, model };
   } finally {
-    clearTimeout(watchdog);
+    await release("claim", audioFileId);
   }
 }
 
-/** embed-transcript → embed a transcript's chunks into vec_chunks (Voyage), then repool the
+/** embed-transcript → embed a transcript's chunks into the vector store (Voyage), then repool the
  *  show's transcript vector (mean of all its embedded chunks) for transcript-based similarity. */
 async function embedTranscript(job: Job<JobData["embed-transcript"]>) {
   const { transcriptId } = job.data;
@@ -403,7 +345,6 @@ export async function buildProcessors(): Promise<
     "ipfs-add": ipfsAdd,
     "ipfs-verify": ipfsVerify,
     index,
-    transcribe,
     "groq-backfill": groqBackfillTick,
     "embed-transcript": embedTranscript,
     "fetch-metadata": await reserved("fetch-metadata"),

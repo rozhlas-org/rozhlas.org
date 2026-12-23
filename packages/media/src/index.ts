@@ -2,17 +2,18 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLogger } from "@rozhlas/core";
+import { SourceGoneError } from "./errors.ts";
 
+export { SourceGoneError };
 export { makeThumbnail, thumbnailFromBuffer, type Thumbnail } from "./artwork.ts";
 export {
   transcribeAudio,
-  transcriptionEnabled,
   chunkSegments,
   type Transcription,
   type TranscriptSegment,
   type TranscriptChunk,
 } from "./transcribe.ts";
-export { groqTranscribe, groqEnabled, GroqFileTooLargeError } from "./groq.ts";
+export { groqTranscribe, groqEnabled, GroqRateLimitError } from "./groq.ts";
 
 const log = createLogger("media");
 
@@ -109,6 +110,7 @@ async function downloadToFile(
   try {
     armStall();
     const res = await fetch(url, { headers, signal: ac.signal });
+    if (res.status === 404 || res.status === 410) throw new SourceGoneError(`download failed: ${res.status}`);
     if (!res.ok) throw new Error(`download failed: ${res.status}`);
     if (!res.body) throw new Error("download failed: empty body");
     const total = Number(res.headers.get("content-length")) || 0;
@@ -117,7 +119,7 @@ async function downloadToFile(
     let bucket = -1;
     try {
       for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
-        writer.write(chunk);
+        await writer.write(chunk);
         received += chunk.byteLength;
         armStall(); // got bytes — reset the stall clock
         if (opts.onProgress && total) {
@@ -169,7 +171,7 @@ async function probe(path: string): Promise<Partial<AcquiredAudio>> {
 
 async function sha256(path: string): Promise<string> {
   const hasher = new Bun.CryptoHasher("sha256");
-  hasher.update(await Bun.file(path).arrayBuffer());
+  for await (const chunk of Bun.file(path).stream()) hasher.update(chunk);
   return hasher.digest("hex");
 }
 
@@ -224,7 +226,10 @@ export async function acquireAudio(
       signal: opts.signal,
       timeoutMs: opts.ffmpegTimeoutMs ?? DEFAULT_FFMPEG_MS,
     });
-    if (!ok) throw new Error(`ffmpeg failed/timed out: ${stderr.slice(0, 500)}`);
+    if (!ok) {
+      const message = `ffmpeg failed/timed out: ${stderr.slice(0, 500)}`;
+      throw /Server returned 404/.test(stderr) ? new SourceGoneError(message) : new Error(message);
+    }
   }
 
   opts.onProgress?.({ stage: "probe", percent: 100 });
