@@ -151,6 +151,9 @@ function markDone(a: HTMLAudioElement): void {
   }
 }
 
+/** Firefox also says that a recording is over when it broke down and what was in store has run out. */
+export const cutShort = (a: HTMLAudioElement): boolean => a.ended && !!a.error;
+
 /** Install the capture-phase listeners. Call once at startup. */
 export function wireAudioProgress(): void {
   // Resume: seek to the saved position as soon as metadata is available.
@@ -177,7 +180,7 @@ export function wireAudioProgress(): void {
     "timeupdate",
     (e) => {
       const a = e.target;
-      if (!tracked(a)) return;
+      if (!tracked(a) || cutShort(a)) return;
       const now = Date.now();
       if (now - (lastSave.get(a) ?? 0) < SAVE_EVERY_MS) return;
       lastSave.set(a, now);
@@ -201,7 +204,7 @@ export function wireAudioProgress(): void {
   document.addEventListener(
     "ended",
     (e) => {
-      if (tracked(e.target)) markDone(e.target);
+      if (tracked(e.target) && !cutShort(e.target)) markDone(e.target);
     },
     true,
   );

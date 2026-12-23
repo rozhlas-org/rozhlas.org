@@ -25,7 +25,7 @@ import {
 } from "./views.ts";
 import { accessibilityView } from "./accessibility.ts";
 import { API_BASE } from "./api.ts";
-import { watchConnection } from "./connection.ts";
+import { online, watchConnection } from "./connection.ts";
 import { successor } from "./focus.ts";
 import { splitTitle } from "./format.ts";
 import { failureView, initOffline, mountOffline, savedShowsView } from "./offline-ui.ts";
@@ -176,7 +176,7 @@ interface Arrival {
 /** Draw the view for the current URL. */
 async function render({ y = 0, focus, stay, quiet }: Arrival = {}): Promise<void> {
   const mine = ++token;
-  const slow = [setTimeout(() => announce("Načítám…"), 1000), setTimeout(() => void offerSaved(mine), 4000)];
+  const slow = quiet ? [] : [setTimeout(() => announce("Načítám…"), 1000), setTimeout(() => void offerSaved(mine), 4000)];
   app.setAttribute("aria-busy", "true");
   if (!quiet) closePlayer(false); // the phone's full screen would hide the new view
   markNav();
@@ -203,13 +203,14 @@ async function render({ y = 0, focus, stay, quiet }: Arrival = {}): Promise<void
   } catch (err) {
     console.error(err);
     const view = await failureView();
-    if (mine !== token) return;
+    const title = `${view.title} — rozhlas.org`;
+    if (mine !== token || (quiet && (shown || document.title === title))) return; // or what is on the screen is as good
     shown = "";
     app.innerHTML = view.html;
-    document.title = `${view.title} — rozhlas.org`;
+    document.title = title;
     syncNowPlaying();
     mountOffline();
-    if (mine > 1) moveFocus();
+    if (mine > 1) moveFocus(quiet ? focus?.() : undefined);
   } finally {
     slow.forEach(clearTimeout);
     if (mine === token) app.removeAttribute("aria-busy");
@@ -223,15 +224,22 @@ async function offerSaved(mine: number): Promise<void> {
 }
 
 /** Draw the view again in its place. The focus stays where it is, or on the same control. */
-function refresh(): void {
+async function refresh(): Promise<void> {
   const had = document.activeElement as HTMLElement | null;
   const nameOf = (el: HTMLElement) => el.getAttribute("aria-label") ?? el.textContent;
   const name = had && app.contains(had) ? nameOf(had) : null;
-  void render({ y: scrollY, quiet: true, focus: () => (name == null ? had : [...app.querySelectorAll<HTMLElement>("a, button")].find((el) => nameOf(el) === name)) });
+  await render({ y: scrollY, quiet: true, focus: () => (name == null ? had : [...app.querySelectorAll<HTMLElement>("a, button")].find((el) => nameOf(el) === name)) });
 }
 
-// Back online: what couldn't be loaded, or was drawn only from what is on the device.
-window.addEventListener("online", () => app.querySelector("[data-stale]") && refresh());
+// Back online: what couldn't be loaded, or was drawn only from what is on the device. The first try
+// often comes too early, a network takes a moment to work.
+window.addEventListener("online", async () => {
+  for (const sec of [0, 3, 10]) {
+    await new Promise((end) => setTimeout(end, sec * 1000));
+    if (!online() || !app.querySelector("[data-stale]")) return;
+    if (!app.hasAttribute("aria-busy")) await refresh();
+  }
+});
 
 /** Go to another view. `link` is what was followed, when it's in the present one. */
 function navigate(url: string, link?: HTMLAnchorElement) {

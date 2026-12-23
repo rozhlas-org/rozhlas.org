@@ -8,10 +8,10 @@ const { savedShow, updateShow } = await import("../src/scripts/offline.ts");
 
 const SIZE = 1000;
 const url = (cid: string) => `https://ipfs.rozhlas.org/ipfs/${cid}`;
-const show = (slug: string, cids: string[]): ShowDetail => ({
-  slug, title: slug, description: null, showName: null, source: "s", publishedAt: null, durationSec: null, artworkUrl: url(`cover-${slug}`),
+const show = (slug: string, cids: string[], cover = `cover-${slug}`, transcripts = 0): ShowDetail => ({
+  slug, title: slug, description: null, showName: null, source: "s", publishedAt: null, durationSec: null, artworkUrl: url(cover),
   plays: 0, displays: 0, people: [], categories: [], audio: [],
-  parts: cids.map((cid, i) => ({ idx: i + 1, title: null, durationSec: 60, audio: { container: null, codec: null, durationSec: 60, sizeBytes: SIZE, streamable: true, cid, streamUrl: url(cid), hasTranscript: false } })),
+  parts: cids.map((cid, i) => ({ idx: i + 1, title: null, durationSec: 60, audio: { container: null, codec: null, durationSec: 60, sizeBytes: SIZE, streamable: true, cid, streamUrl: url(cid), hasTranscript: i < transcripts } })),
 });
 
 /** The gateway: every file is SIZE bytes long and its bytes tell where they are in it. */
@@ -21,12 +21,14 @@ let network: "on" | "off";
 /** The connection breaks once after this many bytes of a file. */
 let breaks: Record<string, number>;
 let refuses: string[];
+let silent: string; // a file that is never answered for
 
 const gateway = async (what: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
   const cid = String(what).split("/").pop()!;
   const from = Number(/bytes=(\d+)-/.exec(new Headers(init.headers).get("range") ?? "")?.[1] ?? 0);
   asked.push(from ? `${cid} from ${from}` : cid);
   if (network === "off") throw new TypeError("no network");
+  if (cid === silent) return new Promise((_, no) => init.signal!.addEventListener("abort", () => no(new DOMException("", "AbortError"))));
   if (refuses.includes(cid)) return new Response("", { status: 504 });
   const left = whole.slice(from);
   const stop = breaks[cid];
@@ -64,7 +66,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   stores.forEach((rows) => rows.clear());
-  [asked, steps, told, breaks, refuses, network] = [[], [], [], {}, [], "on"];
+  [asked, steps, told, breaks, refuses, silent, network] = [[], [], [], {}, [], "", "on"];
   device.full = false;
   nav.storage.estimate = async () => ({ quota: 1e12, usage: 0 });
   globalThis.fetch = gateway as unknown as typeof fetch;
@@ -122,6 +124,22 @@ test("called off before anything has come, there is no show", async () => {
   cancelDownload("x");
   await all;
   expect(await savedShow("x")).toBeUndefined();
+});
+
+test("called off while no recording is coming, it stops there", async () => {
+  silent = "cover-x";
+  const all = download(show("x", ["a", "b"]));
+  await until(() => asked.includes("cover-x"));
+  cancelDownload("x");
+  await all;
+  expect([asked, steps.at(-1)]).toEqual([["cover-x"], "cancelled"]);
+  [silent, asked] = ["", []];
+  const again = download(show("x", ["a", "b"]));
+  await until(() => told.at(-1) === `comes ${SIZE}`); // all of the first díl, which isn't written down yet
+  cancelDownload("x");
+  await again;
+  expect(asked).toEqual(["cover-x", "a"]);
+  expect([files(), await savedShow("x")]).toEqual([[], undefined]);
 });
 
 test("a díl that the gateway hasn't got doesn't stop the others, and the next time only it is asked for", async () => {
@@ -189,4 +207,27 @@ test("older downloads get their page and cover, also after one that the archive 
   await completeDownloads();
   expect((await savedShow("x"))!.detail!.slug).toBe("x");
   expect(files()).toContain("cover-x");
+});
+
+test("another cover and new transcripts are fetched once", async () => {
+  await download(show("x", ["a", "b"], "old cover", 1));
+  await updateShow("x", (now) => ({ ...now!, detail: show("x", ["a", "b"], "new cover", 2) })); // seen on the show's page since
+  asked = [];
+  await completeDownloads();
+  expect(asked).toEqual(["new cover", "transcript"]);
+  await cutDownloads(); // throws out what isn't needed
+  expect(files()).toEqual(["a", "b", "new cover", "transcript:x"]);
+  asked = [];
+  await completeDownloads();
+  expect(asked).toEqual([]);
+});
+
+test("a cover that has come with another show is taken from it", async () => {
+  await download(show("x", ["a"], "one"));
+  await download(show("y", ["b"], "two"));
+  await updateShow("y", (now) => ({ ...now!, detail: show("y", ["b"], "one") }));
+  asked = [];
+  await completeDownloads();
+  expect(asked).toEqual([]);
+  expect((await savedShow("y"))!.artworkUrl).toBe(url("one"));
 });

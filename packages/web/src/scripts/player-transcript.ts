@@ -12,7 +12,8 @@ import { findTranscript } from "./offline.ts";
 import { clickedSec, mark, piecesOf, transcriptHtml, type Piece } from "./paragraphs.ts";
 
 interface Deps {
-  audio: HTMLAudioElement;
+  /** Where the playback is now, in seconds. */
+  at: () => number;
   /** The currently-loaded track, or null when idle. */
   getCurrent: () => { slug: string; partIdx: string | number } | null;
   seekTo: (sec: number) => void;
@@ -176,7 +177,7 @@ async function renderCurrent(): Promise<void> {
     pieces = [...body.querySelectorAll<HTMLElement>(".tx")].flatMap(piecesOf);
     following = true;
     panel.classList.add("is-following");
-    transcriptOnTime(d.audio.currentTime); // from where the playback is now
+    transcriptOnTime(d.at());
   } catch {
     if (mine === renderToken) say("Přepis se nepodařilo načíst. Zavřete ho a otevřete znovu.");
   }

@@ -33,6 +33,7 @@ export interface SavedShow {
   savedAt: number;
   detail?: ShowDetail; // the whole show as it was then (downloads from before 2026-12-23 don't have it)
   unfinished?: boolean; // it was being downloaded; still set at the start, the app was closed meanwhile
+  transcribed?: number; // how many of its recordings the stored transcript is of
 }
 
 // ---- the database ----
@@ -100,7 +101,8 @@ export function updateShow(slug: string, change: (now?: SavedShow) => SavedShow 
 export const withParts = (s: Omit<SavedShow, "parts" | "totalBytes">, parts: SavedPart[]): SavedShow => ({ ...s, parts, totalBytes: parts.reduce((sum, p) => sum + p.size, 0) });
 
 /** Throw out the files that belong to no show: of a removed one, or of a download that an older
- *  version of the app never finished. */
+ *  version of the app never finished. If that one is still at it in another window, it will say that
+ *  they are here, so then they are taken off the list again. */
 export async function sweep(): Promise<void> {
   const gone: string[] = [];
   await transact("readwrite", (files, shows) => {
@@ -110,6 +112,10 @@ export async function sweep(): Promise<void> {
       const kept = new Set(all.result.flatMap((s) => [...s.parts.map((p) => p.cid), cidOf(s.artworkUrl), transcriptKey(s.slug)]));
       gone.push(...keys.result.filter((key) => !kept.has(key)));
       gone.forEach((key) => files.delete(key));
+      for (const s of all.result) {
+        const here = s.parts.filter((p) => keys.result.includes(p.cid));
+        if (here.length < s.parts.length) shows.put(withParts(s, here), s.slug);
+      }
     };
   });
   gone.forEach(dropUrl);

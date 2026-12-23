@@ -1,48 +1,8 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { online } from "./browser.ts";
+import { Recording } from "./recording.ts";
 
 const { wireRescue } = await import("../src/scripts/rescue.ts");
-
-/** An <audio> that does what the test says. */
-class Recording extends EventTarget {
-  currentTime = 100;
-  duration = 1000;
-  paused = false;
-  seeking = false;
-  error: { code: number } | null = null;
-  src = "gateway";
-  loads: string[] = [];
-  store: [from: number, to: number][] = [];
-  /** What comes of loading it: does it play? */
-  plays = (_src: string): boolean => true;
-  get currentSrc() {
-    return this.src;
-  }
-  get buffered() {
-    return { length: this.store.length, start: (i: number) => this.store[i]![0], end: (i: number) => this.store[i]![1] };
-  }
-  say(type: string) {
-    this.dispatchEvent(new Event(type));
-  }
-  breakDown() {
-    this.error = { code: 2 };
-    this.paused = true;
-    this.say("error");
-  }
-  load() {
-    this.loads.push(this.src);
-    this.error = null;
-    this.paused = true;
-    this.currentTime = 0;
-    queueMicrotask(() => {
-      if (!this.plays(this.src)) return this.breakDown();
-      this.say("loadedmetadata");
-      this.say("playing");
-      this.currentTime += 2;
-      this.say("timeupdate");
-    });
-  }
-}
 
 let audio: Recording;
 let heard: string[];
@@ -51,14 +11,14 @@ let reachable: (tries: number) => string | null;
 let rescue: ReturnType<typeof wireRescue>;
 
 beforeEach(() => {
-  audio = new Recording();
+  audio = Object.assign(new Recording(), { readyState: 4, paused: false, currentTime: 100 });
   heard = [];
   wanted = true;
   reachable = () => "gateway";
   rescue = wireRescue(audio as unknown as HTMLAudioElement, {
     wanted: () => wanted,
     source: async (tries) => (heard.push(`asked ${tries}`), reachable(tries)),
-    play: () => void (audio.paused = false),
+    play: () => void audio.play(),
     onWaiting: (on) => heard.at(-1) !== `waiting ${on}` && heard.push(`waiting ${on}`),
     onGiveUp: (reached) => {
       heard.push(`gave up ${reached}`);
@@ -66,6 +26,7 @@ beforeEach(() => {
       rescue.stop(); // the player pauses
     },
   });
+  audio.say("timeupdate"); // it plays
 });
 afterEach(() => {
   rescue.stop();
@@ -107,7 +68,8 @@ test("moved while it waits, it goes on from the new place", async () => {
   reachable = () => null;
   audio.breakDown();
   await pauses(1);
-  audio.currentTime = 500;
+  rescue.moveTo(500);
+  expect(rescue.at()).toBe(500);
   reachable = () => "gateway";
   await pauses(1);
   expect(audio.currentTime).toBe(502);
@@ -164,4 +126,43 @@ test("a recording that nobody wants to hear isn't rescued", async () => {
   await pauses(2);
   expect(heard).toEqual([]);
   expect(rescue.needed()).toBe(true);
+});
+
+test("Firefox plays what it has in store and then says it's over: it goes on from there, not from the end", async () => {
+  audio.breakQuietly();
+  const sound = setInterval(() => audio.goOn(0.25), 100);
+  await moment(900);
+  clearInterval(sound);
+  const heardTo = audio.currentTime;
+  expect([audio.loads, heardTo > 101]).toEqual([[], true]); // loading it would lose the store
+  audio.end();
+  expect(rescue.at()).toBe(heardTo);
+  await moment(800);
+  expect(audio.loads).toEqual(["gateway"]);
+  expect(audio.currentTime).toBe(heardTo + 2);
+});
+
+test("Safari forgets the place when it breaks down, and it goes on from there all the same", async () => {
+  reachable = () => null;
+  audio.forgets = true;
+  audio.breakQuietly();
+  audio.say("timeupdate");
+  await moment(800);
+  expect(rescue.at()).toBe(100);
+  rescue.moveTo(300);
+  reachable = () => "gateway";
+  await pauses(1);
+  expect(audio.currentTime).toBe(302);
+});
+
+test("one that has just been put in starts where it was left, or where it's told to", async () => {
+  rescue.moveTo(null);
+  audio.addEventListener("loadedmetadata", () => {}, { once: true });
+  await audio.load();
+  expect(audio.currentTime).toBe(0); // that's for progress.ts
+  void audio.load();
+  rescue.moveTo(0);
+  document.addEventListener("loadedmetadata", () => (audio.currentTime = 700), { once: true });
+  await moment();
+  expect(audio.currentTime).toBe(0);
 });

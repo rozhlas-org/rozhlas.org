@@ -16,7 +16,7 @@ import { icon, setIcon, tip } from "./icons.ts";
 import { tint } from "./tint.ts";
 import { fitScale } from "./scale.ts";
 import { aloud, sayTime, sayTimeFrom, spoken } from "./spoken.ts";
-import { getProgress, keepPlace, resumeStartIndex } from "./progress.ts";
+import { cutShort, getProgress, keepPlace, resumeStartIndex } from "./progress.ts";
 import { announce, confirmed, notice } from "./notice.ts";
 import { canPlay, findLocal, findShow, isLocal, local, playableShows, spareUrl } from "./offline.ts";
 import {
@@ -241,8 +241,8 @@ function skip(delta: number): void {
   if (locked()) return;
   if (!q || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
   // Clamp below the very end so +15 can't trip `ended` → an accidental advanceQueue.
-  const to = Math.max(0, Math.min(audio.currentTime + delta, audio.duration - 0.5));
-  audio.currentTime = to;
+  const to = Math.max(0, Math.min(rescue.at() + delta, audio.duration - 0.5));
+  goTo(to);
   if (audio.paused) announce(sayTime(to)); // there's no sound to tell
 }
 
@@ -355,8 +355,11 @@ function pkey(slug: string, idx: string | number): string {
   return `${slug}#${idx}`;
 }
 
-// Set by a deep-link (e.g. a transcript hit) so load() seeks once metadata loads.
-let pendingSeek: number | null = null;
+/** Go to a place in the recording, also in one that hasn't come yet or has stopped coming. */
+function goTo(sec: number): void {
+  rescue.moveTo(sec);
+  if (audio.duration) showPosition(sec, audio.duration); // a recording that broke down doesn't tell
+}
 
 // The listener wants it to play. The element's own `paused` doesn't tell: it's also true when a
 // recording broke down or is being loaded again (rescue.ts).
@@ -366,6 +369,7 @@ let rescue: Rescue; // wired in initPlayer
 /** The listener, or the phone's lock screen, wants it to play. */
 function resume(): void {
   if (locked() || !q) return;
+  choice = null;
   wanted = true;
   if (rescue.needed()) rescue.start();
   else play();
@@ -374,9 +378,16 @@ function resume(): void {
 
 /** …and wants it to stop. There may be nothing to pause, only a wait for a connection to end. */
 function pause(): void {
-  wanted = again = false;
-  rescue.stop();
+  choice = null;
+  ranOn = 0;
   audio.pause();
+  halt();
+}
+
+/** It's silent now, whoever has stopped it, and won't start by itself. */
+function halt(): void {
+  wanted = false;
+  rescue.stop();
   syncPlayState();
 }
 
@@ -411,69 +422,63 @@ function unlock(): void {
   audio.load();
 }
 
+// What was chosen and is still on its way. That can take long on a weak signal, and what was pressed
+// last counts, not what comes last: another choice, a pause, or going on calls this one off.
+let choice: object | null = null;
+function choose(): object {
+  unlock();
+  return (choice = {});
+}
+
 /** Sentinel `idx` for playFromSlug → smart "resume the show" (a control char can't
  *  collide with a real part idx, which is a positive number or "single"). */
 export const RESUME = "\0resume";
 
-export async function playFromSlug(
-  slug: string,
-  idx: string | number,
-  seekSec?: number,
-): Promise<boolean> {
-  if (locked()) return false; // gate: no playback without unlock (belt; load() also guards)
-  const wantSeek = seekSec != null && Number.isFinite(seekSec) ? seekSec : null;
-  // RESUME sentinel ("resume the show"): if THIS show is already loaded, resolve the
-  // target against the live queue (no refetch) so the toggle short-circuit can match —
-  // a badge click on the already-playing resume target should toggle, not restart.
-  let want = idx;
-  if (idx === RESUME && q && q.slug === slug) {
-    want = q.parts[resumeStartIndex(slug, q.parts)]?.idx ?? q.parts[q.index]?.idx ?? "";
-  }
-  // Same track already loaded → seek if asked, else just toggle.
-  if (q && q.slug === slug && String(q.parts[q.index]?.idx) === String(want)) {
-    if (wantSeek != null) {
-      try {
-        audio.currentTime = wantSeek;
-      } catch {
-        /* not seekable yet */
-      }
-      resume();
-    } else {
-      toggle();
+export async function playFromSlug(slug: string, idx: string | number, seekSec?: number): Promise<void> {
+  if (locked()) return; // gate: no playback without unlock (belt; load() also guards)
+  const from = Number.isFinite(seekSec) ? seekSec! : null;
+  // The show in the player needs no looking up, and pressing what plays stops it.
+  if (q?.slug === slug) {
+    const current = q.parts[q.index]!;
+    const now = q.parts.filter((p) => canPlay(p.streamUrl) || (p === current && audio.readyState > 2));
+    const want = idx !== RESUME ? idx : wanted ? current.idx : now[resumeStartIndex(slug, now)]?.idx;
+    if (String(want) === String(current.idx)) {
+      if (from != null) goTo(from);
+      if (wanted && from == null) pause();
+      else resume();
+      return;
     }
-    return true;
   }
-  unlock();
+  const mine = choose();
   const show = await findShow(slug).catch(() => undefined);
+  if (mine !== choice) return;
+  choice = null;
   const parts = show ? buildParts(show) : [];
   // RESUME → smart start (last-played part, or advance past a finished one), among those that play
   // now, as the button says; else the named díl. The rest of the show follows when it can be had.
   const now = parts.filter((p) => canPlay(p.streamUrl));
   const track = idx === RESUME ? now[resumeStartIndex(slug, now)] : (parts.find((p) => String(p.idx) === String(idx)) ?? parts[0]);
-  if (!show || !track || !now.includes(track)) {
-    cantPlay(show !== undefined);
-    return false;
-  }
+  if (!show || !track || !now.includes(track)) return cantPlay(show !== undefined);
 
-  pendingSeek = wantSeek;
   if (q && q.slug !== slug) pushBack(); // leaving a different show → remember it
   q = { slug, showTitle: show.title, programme: show.showName, artwork: show.artworkUrl, parts, index: parts.indexOf(track) };
-  load(true);
-  return true;
+  load(true, from);
 }
 
 /**
  * Play a single queued díl: fetch its show, load just that díl as the now-playing track and take it
  * out of the Fronta. The rest stays queued and is pulled one díl at a time as this one ends. Pushes
  * the outgoing track onto the back-stack so ⏮ can step back through played díly.
- * "away": it can't be had now. "gone": there is no such recording any more.
+ * "away": it can't be had now. "gone": there is no such recording any more. "off": something else
+ * was pressed meanwhile.
  */
-async function playQueued(item: QueueItem): Promise<"plays" | "away" | "gone"> {
-  unlock();
+async function playQueued(item: QueueItem, mine = choose()): Promise<"plays" | "away" | "gone" | "off"> {
   const show = await findShow(item.slug).catch(() => undefined);
+  if (mine !== choice) return "off";
   const track = show && buildParts(show).find((t) => String(t.idx) === String(item.idx));
   if (!track) return show === undefined || !online() ? "away" : "gone";
   if (!canPlay(track.streamUrl)) return "away";
+  choice = null;
   removePart(item.slug, item.idx);
   pushBack(); // remember whatever we were on so ⏮ can return to it
   q = { slug: item.slug, showTitle: show.title, programme: show.showName, artwork: show.artworkUrl, parts: [track], index: 0 };
@@ -482,18 +487,22 @@ async function playQueued(item: QueueItem): Promise<"plays" | "away" | "gone"> {
 }
 
 /** Play the next queued díl. What can't be had without a connection keeps its place in the queue,
- *  and something further on that is on this device plays instead. */
-async function advanceQueue(): Promise<boolean> {
-  unlock();
+ *  and something further on that is on this device plays instead. False when there is nothing to
+ *  play, undefined when it was called off. */
+async function advanceQueue(): Promise<boolean | undefined> {
+  const mine = choose();
   const here = new Set((await playableShows()).flatMap((s) => s.parts.map((p) => pkey(s.slug, p.partIdx))));
   let away = !online();
   let left = false;
   for (const item of getQueue()) {
-    const result = away && !here.has(pkey(item.slug, item.idx)) ? "away" : await playQueued(item);
+    const result = away && !here.has(pkey(item.slug, item.idx)) ? "away" : await playQueued(item, mine);
     if (result === "plays") return true;
+    if (result === "off") return;
     if (result === "gone") removePart(item.slug, item.idx);
     else away = left = true; // one long wait for an answer is enough
   }
+  if (mine !== choice) return;
+  choice = null;
   if (left) cantPlay();
   else forgetNow(); // queue exhausted — nothing left to restore
   return false;
@@ -553,15 +562,7 @@ function initMediaSession(): void {
   set("nexttrack", () => next());
   set("seekbackward", () => skip(-15));
   set("seekforward", () => skip(15));
-  set("seekto", (d) => {
-    if (d.seekTime != null) {
-      try {
-        audio.currentTime = d.seekTime;
-      } catch {
-        /* not seekable yet */
-      }
-    }
-  });
+  set("seekto", (d) => d.seekTime != null && goTo(d.seekTime));
 }
 
 const RATE_NS = "rozhlas:rate:v1";
@@ -615,23 +616,26 @@ function play(): void {
   // On mobile background auto-advance the (gesture-less) play() can be rejected; the
   // `play` event may have already flipped the icon to "playing", so re-sync to reality.
   audio.play().catch((err: DOMException) => {
-    if (err.name === "NotAllowedError") wanted = false;
-    syncPlayState();
+    if (err.name === "NotAllowedError") halt(); // only a tap can start it
+    else syncPlayState();
   });
 }
 
+let ranOn = 0; // when a díl ended and the next one took over
+const SOON_MS = 5000;
 /** When one díl runs into the next, the first play() goes without a user gesture and, on a
  *  backgrounded mobile PWA, can be dropped: the díl switches but never plays. So it's tried once
- *  again as soon as there are data. */
-let again = false;
+ *  again as soon as there are data. Not when they take long: the silence may be somebody's wish. */
 function playAgain(): void {
-  if (!again) return;
-  again = false;
-  if (audio.paused) play();
+  if (!ranOn) return;
+  const soon = Date.now() - ranOn < SOON_MS;
+  ranOn = 0;
+  if (soon && audio.paused) play();
   syncPlayState();
 }
 
-function load(autoplay: boolean): void {
+/** Put the current díl in the player. `from`: the second to start at, if not where it was left. */
+function load(autoplay: boolean, from: number | null = null): void {
   if (locked()) return; // gate: no track ever loads/plays for a locked visitor
   if (!q) return;
   const t = q.parts[q.index]!;
@@ -643,26 +647,10 @@ function load(autoplay: boolean): void {
   // backgrounded on mobile, where a lazy element won't fetch until foregrounded → the
   // next díl shows "playing" but never buffers. Buffer eagerly whenever we mean to play.
   if (autoplay) audio.preload = "auto";
-  again = autoplay;
+  ranOn = 0;
   audio.src = local(t.streamUrl);
   audio.load();
-  // Deep-link seek (transcript hit): jump to the timestamp once metadata loads,
-  // overriding progress.ts's resume seek for this one navigation.
-  if (pendingSeek != null) {
-    const target = pendingSeek;
-    pendingSeek = null;
-    audio.addEventListener(
-      "loadedmetadata",
-      () => {
-        try {
-          audio.currentTime = target;
-        } catch {
-          /* not seekable */
-        }
-      },
-      { once: true },
-    );
-  }
+  rescue.moveTo(from);
   const lines = trackLines();
   titleLink.textContent = lines.title;
   nowEl.innerHTML = spoken(lines.sub);
@@ -704,20 +692,16 @@ function syncNext(): void {
 }
 
 function toggle(): void {
-  if (!q || (audio.ended && getQueue().length)) {
-    void advanceQueue(); // nothing loaded, or it's over, but a queue exists → start it
-    return;
-  }
-  if (wanted) pause();
+  if (wanted) return pause();
+  // Nothing loaded, or it's over: the queue goes on. If it can't, what is loaded plays once more.
+  if ((!q || (audio.ended && !cutShort(audio))) && getQueue().length) void advanceQueue().then((plays) => plays === false && resume());
   else resume();
 }
 
 function prev(): void {
   if (!q) return;
-  if (audio.currentTime > 3) {
-    audio.currentTime = 0; // restart the current díl (standard 3s rule)
-    return;
-  }
+  choice = null;
+  if (rescue.at() > 3) return goTo(0); // restart the current díl (standard 3s rule)
   if (q.index > 0) {
     q.index--; // previous díl within this show
     load(true);
@@ -728,13 +712,12 @@ function prev(): void {
     q = prevShow;
     load(true);
     sayTrack();
-  } else {
-    audio.currentTime = 0; // nothing behind → just restart
-  }
+  } else goTo(0); // nothing behind → just restart
 }
 
 function next(): void {
   if (!q) return;
+  choice = null;
   if (q.index < q.parts.length - 1) {
     q.index++; // next díl within this show
     load(true);
@@ -769,7 +752,7 @@ export function syncNowPlaying(): void {
   document.querySelectorAll<HTMLElement>(".show-detail__badge").forEach((btn) => {
     const mine = !!q && btn.dataset.slug === q.slug;
     // once it has played, the place written on the button at render time is out of date
-    if (mine && audio.currentTime > 1) btn.dataset.label = "Pokračovat";
+    if (mine && rescue.at() > 1) btn.dataset.label = "Pokračovat";
     setIcon(btn, mine && playing ? "pause" : "play");
     btn.querySelector("span")!.textContent = mine && playing ? "Pozastavit" : btn.dataset.label!;
   });
@@ -992,15 +975,9 @@ export function initPlayer(showChanged: () => void): void {
 
   // ---- live transcript panel ("Přepis") ----
   initPlayerTranscript({
-    audio,
+    at: () => rescue.at(),
     getCurrent: () => (q ? { slug: q.slug, partIdx: q.parts[q.index]!.idx } : null),
-    seekTo: (s) => {
-      try {
-        audio.currentTime = s;
-      } catch {
-        /* not seekable yet */
-      }
-    },
+    seekTo: goTo,
     onBeforeOpen: () => {
       closeQueuePanel(false); // transcript + queue are mutually exclusive
       closePlayer(false);
@@ -1077,7 +1054,7 @@ export function initPlayer(showChanged: () => void): void {
     } else if (t.closest(".qrow__play")) {
       // Play this díl now; every other queued díl stays put.
       const item = getQueue().find((i) => i.slug === slug && String(i.idx) === idx);
-      if (item) void playQueued(item).then((result) => result === "plays" || cantPlay(result === "gone"));
+      if (item) void playQueued(item).then((result) => (result === "away" || result === "gone") && cantPlay(result === "gone"));
       closeQueuePanel();
     }
   });
@@ -1090,7 +1067,7 @@ export function initPlayer(showChanged: () => void): void {
   // can wedge the streamed <audio>. Until then only the needle and the clock move.
   let dragged = false;
   let settle: ReturnType<typeof setTimeout> | undefined;
-  const place = () => (seeking ? Number(seek.value) : audio.currentTime);
+  const place = () => (seeking ? Number(seek.value) : rescue.at());
   const slide = (sec: number) => {
     seeking = true;
     const to = Math.max(0, Math.min(sec, audio.duration - 0.5)); // the very end would start the next díl
@@ -1100,7 +1077,7 @@ export function initPlayer(showChanged: () => void): void {
   };
   const land = () => {
     clearTimeout(settle);
-    if (audio.duration) audio.currentTime = Math.min(Number(seek.value), audio.duration - 0.5);
+    if (audio.duration) goTo(Math.min(Number(seek.value), audio.duration - 0.5));
     seeking = false;
   };
   const landSoon = () => {
@@ -1129,7 +1106,7 @@ export function initPlayer(showChanged: () => void): void {
     slide(to);
     landSoon();
   });
-  seek.addEventListener("focus", () => audio.duration && sayPosition(Math.floor(audio.currentTime), audio.duration));
+  seek.addEventListener("focus", () => audio.duration && sayPosition(Math.floor(rescue.at()), audio.duration));
 
   rescue = wireRescue(audio, {
     wanted: () => wanted,
@@ -1151,13 +1128,14 @@ export function initPlayer(showChanged: () => void): void {
   audio.addEventListener("canplay", playAgain);
 
   audio.addEventListener("timeupdate", () => {
-    if (!seeking && audio.duration) showPosition(audio.currentTime, audio.duration);
-    transcriptOnTime(audio.currentTime); // highlight + follow the speaking line
+    const at = rescue.at();
+    if (!seeking && audio.duration) showPosition(at, audio.duration);
+    transcriptOnTime(at); // highlight + follow the speaking line
     if ("mediaSession" in navigator && audio.duration && Number.isFinite(audio.duration)) {
       try {
         navigator.mediaSession.setPositionState({
           duration: audio.duration,
-          position: Math.min(audio.currentTime, audio.duration),
+          position: Math.min(at, audio.duration),
           playbackRate: audio.playbackRate || 1,
         });
       } catch {
@@ -1166,7 +1144,7 @@ export function initPlayer(showChanged: () => void): void {
     }
     // Historie: count a listen once the track has actually played ~6s (skips
     // scrubs/skips; restored-but-not-played tracks never reach this).
-    if (q && !listenLogged && audio.currentTime > 6) {
+    if (q && !listenLogged && at > 6) {
       listenLogged = true;
       const t = q.parts[q.index]!;
       logListen({ slug: q.slug, title: q.showTitle, showName: q.programme, idx: t.idx, partTitle: t.title, next: t.next, artworkUrl: q.artwork });
@@ -1174,18 +1152,22 @@ export function initPlayer(showChanged: () => void): void {
   });
   // The catalogue's length can be a few seconds off; the file itself knows.
   audio.addEventListener("loadedmetadata", () => showLength(audio.duration));
-  // Also when it wasn't our button: headphones pulled out, the browser's own controls.
+  let broke = -Infinity;
+  audio.addEventListener("error", (e) => (broke = e.timeStamp));
+  // Also when it wasn't our button: headphones pulled out, a call, the browser's own controls.
   audio.addEventListener("play", () => {
     played = wanted = true;
     syncPlayState();
   });
-  audio.addEventListener("pause", () => {
-    if (!audio.error) wanted = false;
-    syncPlayState();
+  audio.addEventListener("pause", (e) => {
+    // Chrome pauses what broke down. Nobody has asked for silence then, so it isn't over.
+    if (cutShort(audio) || e.timeStamp - broke < 100) return syncPlayState();
+    if (!audio.ended) choice = null;
+    halt();
   });
   // Auto-advance to the next díl; also mark the finished one done in the live DOM.
   audio.addEventListener("ended", () => {
-    if (q) {
+    if (q && !cutShort(audio)) {
       const t = q.parts[q.index]!;
       document
         .querySelector(`.part--playable[data-slug="${CSS.escape(q.slug)}"][data-idx="${CSS.escape(String(t.idx))}"]`)
@@ -1193,8 +1175,9 @@ export function initPlayer(showChanged: () => void): void {
       if (q.index < q.parts.length - 1) {
         q.index++;
         load(true);
-      } else {
-        void advanceQueue(); // last díl done → play the next queued show (or stop)
+        ranOn = Date.now();
+      } else if (!choice) {
+        void advanceQueue().then((plays) => plays && (ranOn = Date.now())); // last díl done → the next queued show (or stop)
       }
     }
   });

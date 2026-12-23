@@ -75,6 +75,16 @@ test("files that belong to no show are thrown out, the rest stays", async () => 
   expect([...stores.get("audio")!.keys()].sort()).toEqual(["a", "b", "transcript:x"]);
 });
 
+test("a show doesn't claim files that aren't here", async () => {
+  const all = show(["a", "b"]);
+  await keep(all, ["a", "b"]);
+  stores.get("audio")!.delete("b"); // thrown out while an older version was still downloading in another window
+  await sweep();
+  const now = stores.get("shows")!.get("x") as ReturnType<typeof saved>;
+  expect(now.totalBytes).toBe(1000);
+  expect(missingParts(all, now).map((p) => p.cid)).toEqual(["b"]);
+});
+
 test("a file has a local address only while it's here", async () => {
   await keep(show(["z"]), ["z"]);
   await findLocal([url("z"), url("nowhere"), null]);

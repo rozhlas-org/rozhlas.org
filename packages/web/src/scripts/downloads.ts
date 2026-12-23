@@ -70,6 +70,7 @@ async function bring(url: string, job: Job): Promise<Blob | null> {
   let type = "";
   let refused = 0;
   for (let pause = 1000; ; pause = Math.min(pause * 2, 30_000)) {
+    signal.throwIfAborted();
     let chunks: Uint8Array<ArrayBuffer>[] = [];
     let held = 0;
     const fold = () => {
@@ -110,7 +111,6 @@ async function bring(url: string, job: Job): Promise<Blob | null> {
     if (got >= size) return new Blob(pieces, { type });
     progress(job, before + got, true);
     await breather(pause, signal);
-    signal.throwIfAborted();
   }
 }
 
@@ -161,7 +161,9 @@ async function bringAll(job: Job): Promise<Ending> {
       slug,
       (now) => {
         const all = parts.flatMap((p) => (p.partIdx === part?.partIdx ? part : (now?.parts.find((s) => String(s.partIdx) === String(p.partIdx)) ?? [])));
-        return withParts({ slug, title, showName, artworkUrl, source, durationSec, detail: show, savedAt: Date.now(), unfinished: true }, all);
+        // the cover changes together with its file (addExtras)
+        const cover = now?.artworkUrl ?? artworkUrl;
+        return withParts({ ...now, slug, title, showName, artworkUrl: cover, source, durationSec, detail: show, savedAt: Date.now(), unfinished: true }, all);
       },
       part && { key: part.cid, blob: blob! },
     );
@@ -198,19 +200,28 @@ async function bringAll(job: Job): Promise<Ending> {
   }
 }
 
-/** The cover and the transcripts. When they don't come, the show plays without them too. */
+/** The cover and the transcripts, also when there's another cover or more transcripts than the last
+ *  time. When they don't come, the show plays without them too. */
 async function addExtras(show: ShowDetail, signal?: AbortSignal): Promise<void> {
   const { slug, artworkUrl } = show;
-  const files: [key: string, url: string][] = [];
-  if (artworkUrl) files.push([cidOf(artworkUrl), artworkUrl]);
-  if ([...show.parts.map((p) => p.audio), ...show.audio].some((a) => a?.hasTranscript)) {
-    files.push([transcriptKey(slug), `${API_BASE}/api/shows/${encodeURIComponent(slug)}/transcript`]);
+  const saved = await findSaved(slug);
+  const get = (url: string): Promise<Blob | null> =>
+    within(SILENT_MS, fetch(url, { signal }).then((res) => (res.ok ? res.blob() : null))).catch(() => null);
+
+  const cover = cidOf(artworkUrl);
+  if (cover) {
+    const here = await hasFile(cover); // it may have come with another show
+    const blob = here ? null : await get(artworkUrl!);
+    if (blob || (here && saved?.artworkUrl !== artworkUrl)) {
+      await updateShow(slug, (now) => now && { ...now, artworkUrl }, blob ? { key: cover, blob } : undefined);
+    }
   }
-  for (const [key, url] of files) {
-    if (!key || (await hasFile(key))) continue;
-    const file = fetch(url, { signal }).then((res) => (res.ok ? res.blob() : null));
-    const blob = await within(SILENT_MS, file).catch(() => null);
-    if (blob) await updateShow(slug, (now) => now, { key, blob });
+
+  const transcribed = [...show.parts.map((p) => p.audio), ...show.audio].filter((a) => a?.hasTranscript).length;
+  const key = transcriptKey(slug);
+  if (transcribed && !(saved?.transcribed === transcribed && (await hasFile(key)))) {
+    const blob = await get(`${API_BASE}/api/shows/${encodeURIComponent(slug)}/transcript`);
+    if (blob) await updateShow(slug, (now) => now && { ...now, transcribed }, { key, blob });
   }
   await findLocal([artworkUrl]);
 }
