@@ -5,13 +5,15 @@
 // somebody who reads slowly, by keyboard or with a screen reader, mustn't be pulled back.
 // The queue and the transcript are never open together (player.ts sees to that).
 
-import { api, type ShowTranscriptPart } from "./api.ts";
+import type { ShowTranscriptPart } from "./api.ts";
 import { icon, tip } from "./icons.ts";
 import { calm } from "./motion.ts";
+import { findTranscript } from "./offline.ts";
 import { clickedSec, mark, piecesOf, transcriptHtml, type Piece } from "./paragraphs.ts";
 
 interface Deps {
-  audio: HTMLAudioElement;
+  /** Where the playback is now, in seconds. */
+  at: () => number;
   /** The currently-loaded track, or null when idle. */
   getCurrent: () => { slug: string; partIdx: string | number } | null;
   seekTo: (sec: number) => void;
@@ -165,7 +167,7 @@ async function renderCurrent(): Promise<void> {
   try {
     let parts = cache.get(cur.slug);
     if (!parts) {
-      parts = (await api.showTranscript(cur.slug)).parts;
+      parts = await findTranscript(cur.slug);
       cache.set(cur.slug, parts);
     }
     if (mine !== renderToken) return; // a track change superseded this render
@@ -175,7 +177,7 @@ async function renderCurrent(): Promise<void> {
     pieces = [...body.querySelectorAll<HTMLElement>(".tx")].flatMap(piecesOf);
     following = true;
     panel.classList.add("is-following");
-    transcriptOnTime(d.audio.currentTime); // from where the playback is now
+    transcriptOnTime(d.at());
   } catch {
     if (mine === renderToken) say("Přepis se nepodařilo načíst. Zavřete ho a otevřete znovu.");
   }

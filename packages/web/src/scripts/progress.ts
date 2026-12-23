@@ -3,7 +3,7 @@
 // `${slug}#${idx}`:
 //   • the resume position (seconds) while a part is in progress, and
 //   • a "listened" flag once a part has played to the end.
-// Audio media events (loadedmetadata/timeupdate/pause/ended) don't bubble, so we
+// Audio media events (timeupdate/pause/ended) don't bubble, so we
 // listen in the capture phase on document — that also covers <audio> elements the
 // router renders after this runs, without re-wiring on every navigation.
 
@@ -94,7 +94,7 @@ export function showHasProgress(slug: string, parts: { idx: string | number }[])
  * Pick the start index into an ordered (streamable) parts list for a smart "resume the
  * show" play: the most-recently-played part if it's unfinished; if that part is finished,
  * the first not-yet-finished part; if nothing's been played or everything's finished, the
- * first part. Position within the chosen part is restored separately (loadedmetadata resume).
+ * first part. The player goes to the position within the chosen part.
  */
 export function resumeStartIndex(slug: string, parts: { idx: string | number }[]): number {
   const s = readAll();
@@ -131,16 +131,18 @@ function tracked(t: EventTarget | null): t is HTMLAudioElement {
   return t instanceof HTMLAudioElement && t.dataset[PKEY] != null;
 }
 
-function savePlace(a: HTMLAudioElement, at: number): void {
-  const dur = Number.isFinite(a.duration) ? Math.round(a.duration) : undefined;
-  save(a.dataset[PKEY]!, { t: a.currentTime, done: false, at, dur });
+function savePlace(a: HTMLAudioElement, t: number, at: number): void {
+  const key = a.dataset[PKEY]!;
+  const dur = a.duration > 1 && Number.isFinite(a.duration) ? Math.round(a.duration) : getProgress(key)?.dur;
+  save(key, { t, done: false, at, dur });
 }
 
-/** Save the place at once: on a pause, and when another recording takes over the player. */
-export function keepPlace(a: HTMLAudioElement): void {
+/** Save the place at once: on a pause, when another recording takes over the player, and where the
+ *  listener moves, because a recording that broke down doesn't know. */
+export function keepPlace(a: HTMLAudioElement, t = a.currentTime): void {
   if (!tracked(a) || getProgress(a.dataset[PKEY]!)?.done) return;
-  const nearEnd = a.duration > 0 && a.currentTime >= a.duration - 1;
-  if (a.currentTime > 1 && !nearEnd) savePlace(a, Date.now());
+  const nearEnd = a.duration > 1 && t >= a.duration - 1;
+  if (t > 1 && !nearEnd) savePlace(a, t, Date.now());
 }
 
 function markDone(a: HTMLAudioElement): void {
@@ -152,33 +154,17 @@ function markDone(a: HTMLAudioElement): void {
   }
 }
 
+/** Firefox also says that a recording is over when it broke down and what was in store has run out. */
+export const cutShort = (a: HTMLAudioElement): boolean => a.ended && !!a.error;
+
 /** Install the capture-phase listeners. Call once at startup. */
 export function wireAudioProgress(): void {
-  // Resume: seek to the saved position as soon as metadata is available.
-  document.addEventListener(
-    "loadedmetadata",
-    (e) => {
-      const a = e.target;
-      if (!tracked(a)) return;
-      const p = getProgress(a.dataset[PKEY]!);
-      if (p && !p.done && p.t > 1 && a.currentTime < 1) {
-        const dur = a.duration || p.t;
-        try {
-          a.currentTime = Math.min(p.t, dur - 1);
-        } catch {
-          /* not seekable yet — leave at 0 */
-        }
-      }
-    },
-    true,
-  );
-
   // Persist position periodically while playing.
   document.addEventListener(
     "timeupdate",
     (e) => {
       const a = e.target;
-      if (!tracked(a)) return;
+      if (!tracked(a) || cutShort(a) || a.currentTime <= 1) return; // or only being loaded
       const now = Date.now();
       if (now - (lastSave.get(a) ?? 0) < SAVE_EVERY_MS) return;
       lastSave.set(a, now);
@@ -186,11 +172,11 @@ export function wireAudioProgress(): void {
       // Count it listened once within ~1 min of the end — the listener needn't reach
       // the very last second. For short parts fall back to ~90% so a brief clip isn't
       // marked done almost at the start.
-      if (a.duration > 0 && a.currentTime >= Math.max(a.duration - DONE_LEAD_SEC, a.duration * 0.9)) {
+      if (a.duration > 1 && a.currentTime >= Math.max(a.duration - DONE_LEAD_SEC, a.duration * 0.9)) {
         markDone(a);
         return;
       }
-      if (a.currentTime > 1) savePlace(a, now);
+      savePlace(a, a.currentTime, now);
     },
     true,
   );
@@ -202,7 +188,7 @@ export function wireAudioProgress(): void {
   document.addEventListener(
     "ended",
     (e) => {
-      if (tracked(e.target)) markDone(e.target);
+      if (tracked(e.target) && !cutShort(e.target)) markDone(e.target);
     },
     true,
   );
