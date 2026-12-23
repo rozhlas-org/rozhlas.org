@@ -1,11 +1,12 @@
 import { beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { audio, el } from "./page.ts";
+import { audio, el, lock } from "./page.ts";
 import { nav, stores } from "./browser.ts";
 import type { ShowDetail } from "../src/scripts/api.ts";
 
 const { initPlayer, playFromSlug, RESUME } = await import("../src/scripts/player.ts");
-const { getProgress, wireAudioProgress } = await import("../src/scripts/progress.ts");
-const { clearQueue, enqueuePart, getQueue } = await import("../src/scripts/queue.ts");
+const { getProgress, lastPlayed, wireAudioProgress } = await import("../src/scripts/progress.ts");
+const { clearQueue, enqueuePart, getQueue, removePart } = await import("../src/scripts/queue.ts");
+const { getHistory } = await import("../src/scripts/history.ts");
 const { findLocal, showParts, updateShow, withParts } = await import("../src/scripts/offline.ts");
 
 const url = (cid: string) => `https://ipfs.rozhlas.org/ipfs/${cid}`;
@@ -24,8 +25,20 @@ const moment = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 const press = (id: string) => el(id).dispatchEvent(new Event("click"));
 const queue = (slug: string) => enqueuePart(slug, { showTitle: slug, showName: null }, { idx: "single", title: slug });
 const now = () => ({ file: audio.src.split("/").pop(), sounds: !audio.paused && !audio.error });
+/** Press something in the Fronta. */
+const pressQueued = (slug: string) => {
+  const row = { dataset: { slug, idx: "single" } };
+  const target = { closest: (sel: string) => ({ ".qrow[data-slug]": row, ".qrow__play": row })[sel] };
+  el("player-queue").contains = () => true;
+  document.dispatchEvent(Object.defineProperty(new Event("click"), "target", { value: target }));
+};
 
 beforeAll(() => {
+  localStorage.setItem("rozhlas:nowplaying:v1", JSON.stringify({ slug: "last", idx: "single" }));
+  localStorage.setItem("rozhlas:progress:v1", JSON.stringify({ "last#single": { t: 300, done: false, at: 1, away: true } }));
+  globalThis.fetch = (async () => {
+    throw new TypeError("no network");
+  }) as unknown as typeof fetch;
   wireAudioProgress();
   initPlayer(() => {});
 });
@@ -35,7 +48,7 @@ beforeEach(async () => {
   await moment();
   clearQueue();
   stores.forEach((rows) => rows.clear());
-  Object.assign(audio, { plays: () => signal, forgets: false, store: [] });
+  Object.assign(audio, { plays: () => signal, forgets: false, learnsLater: false, duration: 1000, store: [] });
   [signal, slow, nav.onLine] = [true, {}, true];
   // shows that no test has played before
   used++;
@@ -50,6 +63,30 @@ beforeEach(async () => {
   }) as unknown as typeof fetch;
 });
 let a: string, b: string, m: string;
+
+// In the first two tests nothing has played since the app was opened.
+test("opened without a signal, the last show comes back with it; another one doesn't return it to Rozposlouchané", async () => {
+  expect(now().file).toBe("gateway"); // nothing yet
+  archive.last = show("last");
+  window.dispatchEvent(new Event("online"));
+  await moment();
+  expect(now()).toEqual({ file: "last", sounds: false });
+  audio.play = () => Promise.reject(new DOMException("Not a tap", "NotAllowedError"));
+  await playFromSlug(a, RESUME);
+  await moment();
+  Reflect.deleteProperty(audio, "play");
+  expect(now()).toEqual({ file: a, sounds: false });
+  expect(lastPlayed("last")).toMatchObject({ t: 300, away: true });
+});
+
+test("the first tap plays what is in the player, though its file has failed", async () => {
+  audio.breakDown();
+  const { length } = audio.loads;
+  press("player-toggle");
+  expect([audio.loads.length, audio.paused]).toEqual([length + 1, false]); // an iPhone wants it during the tap
+  await moment();
+  expect(now().sounds).toBe(true);
+});
 
 test("what was pressed last plays, not what came last", async () => {
   slow = { [a]: 60 };
@@ -69,14 +106,16 @@ test("another show goes on from where it was left, not from the beginning", asyn
   expect([now().file, audio.currentTime]).toEqual([a, 304]);
 });
 
-test("the slider reaches the end also when the length is known late", async () => {
-  audio.duration = 0;
+test("WebKit knows the length late: it still goes on from there, and the slider reaches the end", async () => {
+  await playFromSlug(a, RESUME);
+  audio.goOn(300);
+  Object.assign(audio, { learnsLater: true, duration: 1200 });
+  await playFromSlug(b, RESUME);
   await playFromSlug(a, RESUME);
   await moment();
-  audio.duration = 1200;
-  audio.say("durationchange");
+  audio.goOn(2);
+  expect(audio.currentTime).toBe(304);
   expect(el("player-seek").max).toBe("1200");
-  audio.duration = 1000;
 });
 
 test("paused while a show is on its way, it stays quiet", async () => {
@@ -114,6 +153,38 @@ test("Chrome's own pause at a break-down isn't anybody's wish", async () => {
   expect(now()).toEqual({ file: a, sounds: true });
 });
 
+test("another show takes over from one that broke down: the place in it is kept", async () => {
+  audio.forgets = true; // as Safari does
+  await playFromSlug(a, "single", 300);
+  signal = false;
+  audio.breakQuietly();
+  signal = true;
+  await playFromSlug(b, RESUME);
+  await playFromSlug(a, RESUME);
+  await moment();
+  expect(audio.currentTime).toBe(304); // where it sounded last
+  signal = false;
+  audio.breakQuietly();
+  await playFromSlug(a, "single", 700);
+  signal = true;
+  await playFromSlug(b, RESUME);
+  await playFromSlug(a, RESUME);
+  await moment();
+  expect(audio.currentTime).toBe(702); // where the listener went since
+});
+
+test("a recording that never came isn't in the history", async () => {
+  audio.plays = () => false;
+  await playFromSlug(a, "single", 80);
+  await moment(80);
+  audio.say("timeupdate");
+  expect(getHistory()[0]?.slug).not.toBe(a);
+  audio.plays = () => true;
+  window.dispatchEvent(new Event("online"));
+  await moment();
+  expect([getHistory()[0]?.slug, audio.currentTime]).toEqual([a, 82]);
+});
+
 test("a díl that Firefox cut short isn't over: not heard to the end, and the next one doesn't start", async () => {
   await playFromSlug(m, 1);
   signal = false;
@@ -140,6 +211,54 @@ test("one díl follows another, and then what is in the queue", async () => {
   expect(getQueue()).toEqual([]);
 });
 
+test("something in the queue that can't be had doesn't stop the rest of it later", async () => {
+  await playFromSlug(a, RESUME);
+  queue("nowhere");
+  queue(b);
+  pressQueued("nowhere");
+  await moment();
+  expect(now()).toEqual({ file: a, sounds: true });
+  audio.end();
+  await moment();
+  expect(now()).toEqual({ file: b, sounds: true });
+});
+
+test("taken out of the queue while it's on its way, it doesn't play", async () => {
+  await playFromSlug(a, RESUME);
+  queue(b);
+  slow = { [b]: 40 };
+  audio.end();
+  await moment(5);
+  removePart(b, "single");
+  await moment(60);
+  expect(now()).toEqual({ file: a, sounds: false });
+});
+
+test("when a díl from the queue is over, its show's button goes on with the show", async () => {
+  await playFromSlug(a, RESUME);
+  enqueuePart(m, { showTitle: m, showName: null }, { idx: 2, title: "2. díl" });
+  for (const _ of ["a", "the díl"]) {
+    audio.end();
+    await moment();
+  }
+  expect(now()).toEqual({ file: `${m}2`, sounds: false });
+  await playFromSlug(m, RESUME);
+  await moment();
+  expect(now()).toEqual({ file: `${m}1`, sounds: true });
+});
+
+test("a díl ends while the slider is being dragged: letting it go doesn't move the next one", async () => {
+  await playFromSlug(m, 1);
+  const slider = el("player-seek");
+  slider.dispatchEvent(new Event("pointerdown"));
+  slider.value = "500";
+  slider.dispatchEvent(new Event("input"));
+  audio.end();
+  await moment();
+  slider.dispatchEvent(new Event("change"));
+  expect([now().file, audio.currentTime]).toEqual([`${m}2`, 2]);
+});
+
 test("at the end the queue doesn't push aside a show that is on its way", async () => {
   await playFromSlug(a, RESUME);
   archive.queued = show("queued");
@@ -153,23 +272,29 @@ test("at the end the queue doesn't push aside a show that is on its way", async 
   expect(getQueue()).toHaveLength(1);
 });
 
-test("what is over plays again from its own page, though something waits in the queue; the bar goes on with the queue", async () => {
+test("what is over plays again from its own page, though something waits in the queue; the bar and the lock screen go on with the queue", async () => {
+  const isOver = async () => {
+    nav.onLine = signal = false; // so the queue can't go on
+    audio.end();
+    await moment();
+    nav.onLine = signal = true;
+    expect(now().sounds).toBe(false);
+  };
   await playFromSlug(a, RESUME);
-  nav.onLine = signal = false; // so the queue can't go on
   queue(b);
-  audio.end();
-  await moment();
-  expect(now().sounds).toBe(false);
-  nav.onLine = signal = true;
+  queue(m);
+  archive[m] = show(m);
+  await isOver();
   await playFromSlug(a, RESUME);
   expect([now(), audio.currentTime]).toEqual([{ file: a, sounds: true }, 2]);
-  nav.onLine = signal = false;
-  audio.end();
-  await moment();
-  nav.onLine = signal = true;
+  await isOver();
   press("player-toggle");
   await moment();
   expect(now()).toEqual({ file: b, sounds: true });
+  await isOver();
+  lock.play!();
+  await moment();
+  expect(now()).toEqual({ file: m, sounds: true });
 });
 
 test("a passage chosen in a recording that isn't coming doesn't move another one", async () => {

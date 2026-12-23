@@ -30,6 +30,15 @@ export function within<T>(ms: number, work: Promise<T>): Promise<T> {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
+/** Try it until it says that it's done, though not for long. The first try often comes too early: a
+ *  network that is back takes a moment to work. */
+export async function fewTries(work: () => Promise<boolean>): Promise<void> {
+  for (const sec of [0, 3, 10]) {
+    if (sec) await new Promise((end) => setTimeout(end, sec * 1000));
+    if ((sec && !online()) || (await work())) return;
+  }
+}
+
 /** The pause between two tries: `ms`, less when the connection comes back, or until `signal` ends it. */
 export function breather(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {

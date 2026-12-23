@@ -13,6 +13,8 @@ export class Recording extends EventTarget {
   loads: string[] = [];
   /** What comes of loading it: does it play? */
   plays = (_src: string): boolean | Promise<boolean> => true;
+  /** WebKit's: with the metadata it may not know the length yet, and nothing tells when it does. */
+  learnsLater = false;
   /** Safari's: once it's broken it says that it's at the beginning, and takes no other place. */
   forgets = false;
   #time = 0;
@@ -20,7 +22,7 @@ export class Recording extends EventTarget {
     return this.error && this.forgets ? 0 : this.#time;
   }
   set currentTime(sec: number) {
-    if (!this.error || !this.forgets) this.#time = sec;
+    if (!this.error || !this.forgets) this.#time = Math.max(0, Math.min(sec, this.duration));
   }
   get currentSrc() {
     return this.src;
@@ -57,7 +59,10 @@ export class Recording extends EventTarget {
     if (elsewhere) this.say("timeupdate"); // browsers tell, though nothing is there yet
     if (!plays) return this.breakDown();
     this.readyState = 1;
+    const { duration } = this;
+    if (this.learnsLater) this.duration = 0;
     this.say("loadedmetadata");
+    this.duration = duration;
     this.readyState = 4;
     this.say("canplay");
     if (!this.paused) this.sound();

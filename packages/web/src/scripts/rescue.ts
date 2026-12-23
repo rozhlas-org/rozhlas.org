@@ -12,6 +12,7 @@
 import { breather } from "./connection.ts";
 
 const STUCK_MS = 12_000; // neither sound nor bytes for this long
+const MOVED_MS = 5000; // no sound, after two quick moves
 const ITSELF_MS = 2500; // Chrome asks again by itself, every two seconds or sooner
 const PATIENCE_MS = 5 * 60_000;
 const TRIES = 3; // to load a file that can be had and still doesn't play
@@ -29,21 +30,22 @@ interface Deps {
 }
 
 export interface Rescue {
+  /** Another recording, to be played from the second `at`. */
+  put: (src: string, at: number) => void;
   start: () => void;
-  /** Another recording, or the listener has paused this one. */
+  /** The listener has paused it. */
   stop: () => void;
   /** The element won't play again without a rescue. */
   needed: () => boolean;
   /** Where the listener is, in seconds. */
   at: () => number;
-  /** Go there, also when nothing plays now or the recording hasn't come yet. null, for one that has
-   *  just been put in: where it was left (progress.ts). */
-  moveTo: (sec: number | null) => void;
+  /** Go there, also when nothing plays now or the recording hasn't come yet. */
+  moveTo: (sec: number) => void;
 }
 
-/** Put a recording in. The gateway names the type of a file only when asked for its beginning, and
- *  without CORS Chrome may refuse the rest of it, for good, after two quick moves on a slow line. */
-export function put(audio: HTMLAudioElement, src: string): void {
+/** The gateway names the type of a file only when asked for its beginning, and without CORS Chrome may
+ *  refuse the rest of it, for good, after two quick moves on a slow line. */
+function loadFrom(audio: HTMLAudioElement, src: string): void {
   audio.crossOrigin = src.startsWith("blob:") ? null : "anonymous";
   audio.src = src;
   audio.load();
@@ -51,63 +53,98 @@ export function put(audio: HTMLAudioElement, src: string): void {
 
 export function wireRescue(audio: HTMLAudioElement, d: Deps): Rescue {
   let running: AbortController | null = null;
+  let waiting = false; // for a connection
   let loading = false;
-  let gaveUp = false;
-  let place: number | null = null; // where it sounded last, or where the listener has gone since
+  let gaveUp = false; // and the element may go on waiting for an answer that won't come
+  let place = 0; // where it sounded last, or where the listener has gone since
+  let astray = false; // loaded, and can't be sent there yet
   let moved = false; // from a place that hasn't come: Chrome may then read the whole file up to the new one
   let stuck: ReturnType<typeof setTimeout> | undefined;
-  const inStore = () => {
-    const at = place ?? audio.currentTime;
-    return [...Array(audio.buffered.length).keys()].some((i) => audio.buffered.start(i) <= at && audio.buffered.end(i) > at + 2);
-  };
+  const inStore = () =>
+    [...Array(audio.buffered.length).keys()].some((i) => audio.buffered.start(i) <= place && audio.buffered.end(i) > place + 2);
   const sounding = () => audio.readyState > 0 && !audio.paused && !audio.seeking;
-  /** The rest of what is in store plays, without a rescue. */
+  /** Does it still sound, although it broke down? */
   const goesOn = async () => {
+    if (audio.paused) return false;
     const was = audio.currentTime;
-    if (sounding()) await new Promise((end) => setTimeout(end, 700));
+    const moment = () => new Promise((end) => setTimeout(end, 700));
+    await moment();
+    if (audio.seeking) await moment(); // the listener has just moved in what is in store
     return sounding() && audio.currentTime !== was;
+  };
+  /** Until the rest of what is in store has played, where the browser goes on with it by itself.
+   *  Resolves to whether there was any. */
+  const playsOut = async (signal: AbortSignal) => {
+    let any = false;
+    while (!signal.aborted && (await goesOn())) any = true;
+    return any;
+  };
+
+  /** WebKit (on Linux) may know how long a recording is only a moment after its metadata. Until then it
+   *  takes any place for the beginning, and no event tells when it does know. */
+  const sendThere = () => {
+    astray = !(audio.duration > 1);
+    if (!astray) audio.currentTime = Math.min(place, audio.duration - 0.5);
   };
 
   const calmDown = () => {
     clearTimeout(stuck);
     stuck = undefined;
   };
+  /** It should sound, or something of it should come, before long. */
   const watch = () => {
     calmDown();
-    if (!running) stuck = setTimeout(start, STUCK_MS);
+    if (running) return;
+    const since = Date.now();
+    const ms = moved ? MOVED_MS : STUCK_MS;
+    const help = () => void start(since);
+    // a computer that has slept meanwhile may go on by itself, so it gets once more as long
+    stuck = setTimeout(() => (Date.now() - since > 2 * ms ? (stuck = setTimeout(help, ms)) : help()), ms);
   };
   const stop = () => {
     calmDown();
     running?.abort();
     running = null;
-    loading = gaveUp = false;
-    d.onWaiting(false);
+    loading = false;
+    d.onWaiting((waiting = false));
+  };
+  /** There's something in store to play, no need to wait for a connection. */
+  const again = () => {
+    stop();
+    void start();
   };
 
-  async function start(): Promise<void> {
+  /** `since` when it's silent: a phone may stop the page for hours in the middle of this. */
+  async function start(since = Date.now()): Promise<void> {
     if (running || !d.wanted()) return;
     calmDown();
     const { signal } = (running = new AbortController());
+    let tries = 0;
+    /** Resolves to whether that's all: it plays, or it was called off. */
+    const attempt = async (src: string) => {
+      const plays = await reload(src, signal);
+      if (plays) stop();
+      else if (await playsOut(signal)) [since, tries] = [Date.now(), 0]; // a bit of it has come
+      else tries++;
+      return signal.aborted;
+    };
     if (audio.error) {
       await breather(50, signal); // the browser first finishes telling about its failure
-      while (!signal.aborted && (await goesOn()));
-      if (!signal.aborted && inStore() && (await reload(audio.currentSrc, signal))) return stop();
-      if (signal.aborted) return;
+      await playsOut(signal);
+      since = Date.now();
+      if (signal.aborted || (inStore() && (await attempt(audio.currentSrc)))) return;
+      tries = 0;
     }
-    const since = Date.now(); // a phone may stop the page for hours in the middle of this
-    let tries = 0;
     for (let pause = 1000; ; pause = Math.min(pause * 2, 15_000)) {
       const src = await d.source(tries, signal);
       if (signal.aborted) return;
       if (Date.now() - since > PATIENCE_MS) break;
-      d.onWaiting(!src);
+      d.onWaiting((waiting = !src));
       if (src) {
         // when the browser gets it going too, loading it anew would throw away what is on its way
-        if (!audio.error && !moved && src === audio.currentSrc && (await playsOn(ITSELF_MS, signal))) return stop();
-        if (signal.aborted) return;
-        if (await reload(src, signal)) return stop();
-        if (signal.aborted) return;
-        if (++tries === TRIES) break;
+        if (!audio.error && !moved && !gaveUp && src === audio.currentSrc && (await playsOn(ITSELF_MS, signal))) return stop();
+        if (signal.aborted || (await attempt(src))) return;
+        if (tries === TRIES) break;
       }
       await breather(pause, signal);
       if (signal.aborted) return;
@@ -120,9 +157,9 @@ export function wireRescue(audio: HTMLAudioElement, d: Deps): Rescue {
   /** Load it again and play on from the same place. Resolves to whether there is sound. */
   function reload(src: string, signal: AbortSignal): Promise<boolean> {
     loading = true;
-    moved = false;
+    moved = gaveUp = false;
     const plays = playsOn(STUCK_MS, signal);
-    put(audio, src);
+    loadFrom(audio, src);
     return plays.finally(() => (loading = false));
   }
 
@@ -148,15 +185,15 @@ export function wireRescue(audio: HTMLAudioElement, d: Deps): Rescue {
     }).finally(() => off.abort());
   }
 
-  // after progress.ts, which goes to where it was left
   audio.addEventListener("loadedmetadata", () => {
-    if (place != null) audio.currentTime = Math.min(place, (audio.duration || Infinity) - 0.5);
+    astray = false;
+    if (place > 0) sendThere();
   });
   audio.addEventListener("waiting", watch);
   audio.addEventListener("stalled", watch);
   audio.addEventListener("progress", () => stuck && !moved && watch()); // bytes are coming, only slowly
   audio.addEventListener("playing", () => {
-    calmDown();
+    watch();
     d.onWaiting(false);
   });
   audio.addEventListener("pause", calmDown);
@@ -165,30 +202,39 @@ export function wireRescue(audio: HTMLAudioElement, d: Deps): Rescue {
     watch(); // Safari doesn't say that it's waiting there
   });
   audio.addEventListener("timeupdate", () => {
-    if (loading || !sounding()) return;
-    calmDown();
-    moved = false;
+    if (astray && audio.readyState) sendThere();
     const at = audio.currentTime;
-    const before = place ?? 0;
+    if (astray || loading || !sounding() || at === place) return;
+    watch(); // Safari says nothing at all when it has played what it had and no more comes
+    moved = gaveUp = false;
     if (audio.error) {
-      if (at > before && at < before + 10) place = at; // it plays on; any other time is wrong
-    } else if (!running || at > before + 1) {
+      if (at < place || at > place + 10) return; // wrong; what plays on from the store goes from here
+      place = at;
+      if (waiting) again();
+    } else if (!running || at > place + 1) {
       place = at;
       if (running) stop(); // it got going by itself
     }
   });
-  audio.addEventListener("ended", () => audio.error || (place = null)); // once more is from the beginning
+  audio.addEventListener("ended", () => audio.error || (place = 0)); // once more is from the beginning
   audio.addEventListener("error", () => !loading && void start());
 
   return {
+    put: (src, at) => {
+      stop();
+      place = at;
+      astray = moved = gaveUp = false;
+      loadFrom(audio, src);
+    },
     start: () => void start(),
     stop,
     needed: () => gaveUp || !!audio.error,
-    at: () => (audio.error || !audio.readyState ? (place ?? 0) : audio.currentTime),
+    at: () => (audio.error || !audio.readyState || astray ? place : audio.currentTime),
     moveTo: (sec) => {
       place = sec;
       moved = !loading && audio.readyState > 0 && (audio.seeking || audio.readyState < 3);
-      if (sec != null && audio.readyState) audio.currentTime = sec;
+      if (audio.readyState) sendThere();
+      if (running && audio.error && inStore()) again();
     },
   };
 }

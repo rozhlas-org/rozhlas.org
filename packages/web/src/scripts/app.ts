@@ -25,7 +25,7 @@ import {
 } from "./views.ts";
 import { accessibilityView } from "./accessibility.ts";
 import { API_BASE } from "./api.ts";
-import { online, watchConnection } from "./connection.ts";
+import { fewTries, watchConnection } from "./connection.ts";
 import { successor } from "./focus.ts";
 import { splitTitle } from "./format.ts";
 import { failureView, initOffline, mountOffline, savedShowsView } from "./offline-ui.ts";
@@ -231,15 +231,14 @@ async function refresh(): Promise<void> {
   await render({ y: scrollY, quiet: true, focus: () => (name == null ? had : [...app.querySelectorAll<HTMLElement>("a, button")].find((el) => nameOf(el) === name)) });
 }
 
-// Back online: what couldn't be loaded, or was drawn only from what is on the device. The first try
-// often comes too early, a network takes a moment to work.
-window.addEventListener("online", async () => {
-  for (const sec of [0, 3, 10]) {
-    await new Promise((end) => setTimeout(end, sec * 1000));
-    if (!online() || !app.querySelector("[data-stale]")) return;
+// Back online: what couldn't be loaded, or was drawn only from what is on the device.
+window.addEventListener("online", () =>
+  fewTries(async () => {
+    if (!app.querySelector("[data-stale]")) return true;
     if (!app.hasAttribute("aria-busy")) await refresh();
-  }
-});
+    return false;
+  }),
+);
 
 /** Go to another view. `link` is what was followed, when it's in the present one. */
 function navigate(url: string, link?: HTMLAnchorElement) {

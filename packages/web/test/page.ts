@@ -39,11 +39,17 @@ const byId = new Map<string, unknown>([["player-audio", audio]]);
 export const el = (id: string) => (byId.get(id) ?? byId.set(id, new El()).get(id)) as El;
 for (const id of ["player-queue", "player-transcript"]) el(id).hidden = true;
 
+/** What the lock screen and the headphones can press. */
+export const lock: Record<string, () => void> = {};
+Object.assign(navigator, {
+  mediaSession: { setActionHandler: (name: string, act: () => void) => (lock[name] = act), setPositionState() {} },
+});
 Object.assign(document, { getElementById: el, querySelectorAll: () => [], createElement: () => new El(), documentElement: new El() });
 Object.assign(window, { matchMedia: () => Object.assign(new EventTarget(), { matches: true }) });
 Object.assign(globalThis, {
   HTMLAudioElement: Recording,
   ResizeObserver: class { observe() {} },
   Image: class {},
+  MediaMetadata: class {},
   CSS: { escape: (s: string) => s },
 });

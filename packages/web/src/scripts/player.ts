@@ -8,7 +8,7 @@
 // pick up — no extra wiring needed here.
 
 import { api, type ShowDetail } from "./api.ts";
-import { online, within } from "./connection.ts";
+import { fewTries, online, within } from "./connection.ts";
 import { initPlayerDebug } from "./debug.ts";
 import { successor } from "./focus.ts";
 import { attr, countParts, dots, esc, formatDuration, ownPartTitle, splitTitle } from "./format.ts";
@@ -32,6 +32,7 @@ import {
   enqueuePart,
   enqueueParts,
   getQueue,
+  inQueuePart,
   onQueueChange,
   queuedPartCount,
   removePart,
@@ -39,7 +40,7 @@ import {
   type QueuePart,
 } from "./queue.ts";
 import { logListen } from "./history.ts";
-import { put, wireRescue, type Rescue } from "./rescue.ts";
+import { wireRescue, type Rescue } from "./rescue.ts";
 import { locked } from "./auth.ts";
 
 interface Track {
@@ -302,9 +303,11 @@ function sayPosition(sec: number, dur?: number): void {
   seek.setAttribute("aria-valuetext", sayTime(sec) + (dur ? ` z ${sayTimeFrom(dur)}` : ""));
 }
 
+let length = 0;
 /** A new recording: its length on the clock, the slider and the scale. */
 function showLength(dur: number): void {
   if (!Number.isFinite(dur)) return;
+  length = dur;
   shownSec = -1;
   saidSec = -Infinity; // the slider's words include the length
   durEl.textContent = clock(dur);
@@ -358,6 +361,7 @@ function pkey(slug: string, idx: string | number): string {
 /** Go to a place in the recording, also in one that hasn't come yet or has stopped coming. */
 function goTo(sec: number): void {
   rescue.moveTo(sec);
+  keepPlace(audio, sec);
   if (audio.duration) showPosition(sec, audio.duration); // a recording that broke down doesn't tell
 }
 
@@ -366,14 +370,25 @@ function goTo(sec: number): void {
 let wanted = false;
 let rescue: Rescue; // wired in initPlayer
 
-/** The listener, or the phone's lock screen, wants it to play. */
+/** The listener wants it to play. */
 function resume(): void {
   if (locked() || !q) return;
   choice = null;
   wanted = true;
-  if (rescue.needed()) rescue.start();
-  else play();
+  if (rescue.needed() && played) rescue.start();
+  else {
+    if (rescue.needed()) unlock(); // a rescue takes longer than the tap that it has to start in
+    play();
+  }
   syncPlayState();
+}
+
+const isOver = () => audio.ended && !cutShort(audio);
+/** Play was pressed, on the bar or on the lock screen. When nothing is loaded, or it's over, the queue
+ *  goes on. If it can't, what is loaded plays once more. */
+function playOn(): void {
+  if ((!q || isOver()) && getQueue().length) void advanceQueue().then((plays) => plays === false && resume());
+  else resume();
 }
 
 /** …and wants it to stop. There may be nothing to pause, only a wait for a connection to end. */
@@ -409,6 +424,7 @@ async function reachable(tries: number, signal: AbortSignal): Promise<string | n
 
 /** A button was pressed and nothing plays. `known`: there is such a recording, it just isn't ready. */
 function cantPlay(known = false): void {
+  choice = null;
   if (!online()) notice("Bez připojení hraje jen to, co je stažené.");
   else notice(known ? "Tohle zatím přehrát nejde." : "Přehrát se nepovedlo. Zkontrolujte připojení.");
 }
@@ -417,9 +433,7 @@ let played = false; // the <audio>, since the app was opened
 /** An iPhone lets a script start a recording only during a tap, or once the element has been loaded
  *  during one. Finding the show takes longer than a tap, so this goes first. */
 function unlock(): void {
-  if (played) return;
-  keepPlace(audio); // loading loses it
-  audio.load();
+  if (!played) audio.load();
 }
 
 // What was chosen and is still on its way. That can take long on a weak signal, and what was pressed
@@ -437,8 +451,10 @@ export const RESUME = "\0resume";
 export async function playFromSlug(slug: string, idx: string | number, seekSec?: number): Promise<void> {
   if (locked()) return; // gate: no playback without unlock (belt; load() also guards)
   const from = Number.isFinite(seekSec) ? seekSec! : null;
-  // The show in the player needs no looking up, and pressing what plays stops it.
-  if (q?.slug === slug) {
+  // The show in the player needs no looking up, and pressing what plays stops it. Except for a díl
+  // from the queue that is over: it's there alone, and the show goes on with another one.
+  const alone = q?.parts.length === 1 && q.parts[0]!.idx !== "single";
+  if (q?.slug === slug && !(alone && isOver() && idx === RESUME)) {
     const current = q.parts[q.index]!;
     const now = q.parts.filter((p) => canPlay(p.streamUrl) || (p === current && audio.readyState > 2 && !audio.error));
     const want = idx !== RESUME ? idx : wanted ? current.idx : now[resumeStartIndex(slug, now)]?.idx;
@@ -475,6 +491,7 @@ export async function playFromSlug(slug: string, idx: string | number, seekSec?:
 async function playQueued(item: QueueItem, mine = choose()): Promise<"plays" | "away" | "gone" | "off"> {
   const show = await findShow(item.slug).catch(() => undefined);
   if (mine !== choice) return "off";
+  if (!inQueuePart(item.slug, item.idx)) return "gone"; // taken out meanwhile
   const track = show && buildParts(show).find((t) => String(t.idx) === String(item.idx));
   if (!track) return show === undefined || !online() ? "away" : "gone";
   if (!canPlay(track.streamUrl)) return "away";
@@ -510,24 +527,25 @@ async function advanceQueue(): Promise<boolean | undefined> {
 
 /**
  * Reopen the bar on the last-played track after a reload — paused, parked at
- * where the listener left off (progress.ts seeks the <audio> on first play).
+ * where the listener left off. False when the show couldn't be reached.
  */
-async function restoreNowPlaying(): Promise<void> {
+async function restoreNowPlaying(): Promise<boolean> {
   let saved: { slug: string; idx: string | number } | null = null;
   try {
     saved = JSON.parse(localStorage.getItem(NOW_NS) || "null");
   } catch {
     saved = null;
   }
-  if (!saved?.slug) return;
-  const show = await findShow(saved.slug).catch(() => null);
-  if (!show || q) return; // or something has started meanwhile
-  const parts = buildParts(show);
-  if (!parts.length) return;
+  if (q || !saved?.slug) return true;
+  const show = await findShow(saved.slug).catch(() => undefined);
+  if (show === undefined) return false;
+  const parts = show ? buildParts(show) : [];
+  if (!show || !parts.length || q) return true; // or something has started meanwhile
   let start = parts.findIndex((p) => String(p.idx) === String(saved!.idx));
   if (start < 0) start = 0;
   q = { slug: saved.slug, showTitle: show.title, programme: show.showName, artwork: show.artworkUrl, parts, index: start };
   load(false); // no autoplay — just show where we left off (bar is always visible)
+  return true;
 }
 
 /** Reflect the current track on the OS lock screen / media notification. */
@@ -556,7 +574,7 @@ function initMediaSession(): void {
       /* this action is unsupported by the browser */
     }
   };
-  set("play", resume);
+  set("play", playOn);
   set("pause", pause);
   set("previoustrack", () => prev());
   set("nexttrack", () => next());
@@ -640,16 +658,16 @@ function load(autoplay: boolean, from: number | null = null): void {
   if (!q) return;
   const t = q.parts[q.index]!;
   listenLogged = false; // Historie: log this díl only after it actually plays ~6s
-  rescue.stop(); // of the previous díl
-  keepPlace(audio); // in the recording this one replaces
+  if (played) keepPlace(audio, rescue.at()); // in the recording this one replaces
   audio.dataset.pkey = pkey(q.slug, t.idx); // progress.ts keys off this
   // The shell's <audio> is preload="none". Auto-advance can fire while the PWA is
   // backgrounded on mobile, where a lazy element won't fetch until foregrounded → the
   // next díl shows "playing" but never buffers. Buffer eagerly whenever we mean to play.
   if (autoplay) audio.preload = "auto";
   ranOn = 0;
-  put(audio, local(t.streamUrl));
-  rescue.moveTo(from);
+  const left = getProgress(audio.dataset.pkey);
+  const start = from ?? (left && !left.done ? left.t : 0); // where it was left
+  rescue.put(local(t.streamUrl), start);
   const lines = trackLines();
   titleLink.textContent = lines.title;
   nowEl.innerHTML = spoken(lines.sub);
@@ -668,9 +686,8 @@ function load(autoplay: boolean, from: number | null = null): void {
     onShow();
   }
   const dur = t.durationSec ?? 0;
-  const left = getProgress(pkey(q.slug, t.idx));
   showLength(dur);
-  showPosition(from ?? (left && !left.done ? left.t : 0), dur); // it may take long to come
+  showPosition(start, dur); // it may take long to come
   if (autoplay) {
     play();
     void api.recordPlay(q.slug); // count a play per track start (knows the slug)
@@ -687,10 +704,8 @@ function syncNext(): void {
 }
 
 function toggle(): void {
-  if (wanted) return pause();
-  // Nothing loaded, or it's over: the queue goes on. If it can't, what is loaded plays once more.
-  if ((!q || (audio.ended && !cutShort(audio))) && getQueue().length) void advanceQueue().then((plays) => plays === false && resume());
-  else resume();
+  if (wanted) pause();
+  else playOn();
 }
 
 function prev(): void {
@@ -711,9 +726,8 @@ function prev(): void {
 }
 
 function next(): void {
-  if (!q) return;
   choice = null;
-  if (q.index < q.parts.length - 1) {
+  if (q && q.index < q.parts.length - 1) {
     q.index++; // next díl within this show
     load(true);
     return sayTrack();
@@ -1061,9 +1075,11 @@ export function initPlayer(showChanged: () => void): void {
   // currentTime is a new range request, and a drag or a held key would fire a storm of them that
   // can wedge the streamed <audio>. Until then only the needle and the clock move.
   let dragged = false;
+  let of = ""; // the recording that is being moved; it may end under the finger
   let settle: ReturnType<typeof setTimeout> | undefined;
   const place = () => (seeking ? Number(seek.value) : rescue.at());
   const slide = (sec: number) => {
+    if (!seeking) of = audio.dataset.pkey!;
     seeking = true;
     const to = Math.max(0, Math.min(sec, audio.duration - 0.5)); // the very end would start the next díl
     seek.value = String(Math.round(to));
@@ -1072,7 +1088,7 @@ export function initPlayer(showChanged: () => void): void {
   };
   const land = () => {
     clearTimeout(settle);
-    if (audio.duration) goTo(Math.min(Number(seek.value), audio.duration - 0.5));
+    if (audio.duration && of === audio.dataset.pkey) goTo(Math.min(Number(seek.value), audio.duration - 0.5));
     seeking = false;
   };
   const landSoon = () => {
@@ -1122,7 +1138,11 @@ export function initPlayer(showChanged: () => void): void {
   for (const ev of ["waiting", "playing", "canplay", "emptied", "error"]) audio.addEventListener(ev, syncBuffering);
   audio.addEventListener("canplay", playAgain);
 
+  // The catalogue's length can be a few seconds off. The file itself knows, in WebKit a bit later.
+  const trueLength = () => audio.duration > 1 && audio.duration !== length && showLength(audio.duration);
+  audio.addEventListener("loadedmetadata", trueLength);
   audio.addEventListener("timeupdate", () => {
+    trueLength();
     const at = rescue.at();
     if (!seeking && audio.duration) showPosition(at, audio.duration);
     transcriptOnTime(at); // highlight + follow the speaking line
@@ -1138,15 +1158,14 @@ export function initPlayer(showChanged: () => void): void {
       }
     }
     // Historie: count a listen once the track has actually played ~6s (skips
-    // scrubs/skips; restored-but-not-played tracks never reach this).
-    if (q && !listenLogged && at > 6) {
+    // scrubs/skips; restored-but-not-played tracks never reach this, and neither
+    // does one that never came, which has a place all the same).
+    if (q && !listenLogged && audio.currentTime > 6) {
       listenLogged = true;
       const t = q.parts[q.index]!;
       logListen({ slug: q.slug, title: q.showTitle, showName: q.programme, idx: t.idx, partTitle: t.title, next: t.next, artworkUrl: q.artwork });
     }
   });
-  // The catalogue's length can be a few seconds off; the file itself knows, in Safari a bit later.
-  audio.addEventListener("durationchange", () => audio.duration && showLength(audio.duration));
   let broke = -Infinity;
   audio.addEventListener("error", (e) => (broke = e.timeStamp));
   // Also when it wasn't our button: headphones pulled out, a call, the browser's own controls.
@@ -1180,6 +1199,6 @@ export function initPlayer(showChanged: () => void): void {
   // The bar is part of the shell and always on screen. Start in the idle state,
   // then restore the last track (if any) over it.
   setIdle();
-  void restoreNowPlaying(); // reopen the bar where we left off before a reload
-  window.addEventListener("online", () => q || void restoreNowPlaying());
+  void fewTries(restoreNowPlaying); // reopen the bar where we left off before a reload
+  window.addEventListener("online", () => fewTries(restoreNowPlaying));
 }
