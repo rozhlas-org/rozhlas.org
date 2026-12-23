@@ -51,12 +51,15 @@ function Brand({ href }: { href: string }) {
   );
 }
 
-/** What it does is the public site's theme.ts; admin.css shows the icon of the theme that's on. */
+/** What it does is the public site's theme.ts, which also keeps the hint up to date; base.css shows
+ *  the icon of the theme that's on. */
 const ThemeToggle = () => (
   <button id="theme-toggle" class="icon-btn" type="button" aria-label="Přepnout motiv">
-    <Icon name="auto" cls="if-auto" />
-    <Icon name="sun" cls="if-light" />
-    <Icon name="moon" cls="if-dark" />
+    <span title="Přepnout motiv">
+      <Icon name="auto" cls="if-auto" />
+      <Icon name="sun" cls="if-light" />
+      <Icon name="moon" cls="if-dark" />
+    </span>
   </button>
 );
 
