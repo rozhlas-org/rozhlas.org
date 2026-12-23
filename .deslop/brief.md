@@ -15,7 +15,8 @@ often in the dark. Many visitors are locked out of playback and only browse.
 
 - **Signature:** the tuning scale. In the player every tick is real time (a minute on a usual
   díl) and the needle is the position. The logo, app icon, empty states and missing covers use
-  the same motif. Nothing else is decorated.
+  the same motif, and so do the pictures of the categories: 13 ticks whose lengths draw the thing,
+  with the needle as its key part (`scripts/category-icons`). Nothing else is decorated.
 - **Colour:** neutrals tinted toward the brand cyan, one accent. Magenta (`--action`) is for
   playing and nothing else: the main play button, the needle, what is playing now. Other main
   buttons (search, unlock) are dark. Cyan stays in the logo. Yellow marks search matches. Covers
