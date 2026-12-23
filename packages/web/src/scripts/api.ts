@@ -5,7 +5,9 @@ import { online, within } from "./connection.ts";
 
 export const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? "https://api.rozhlas.org").replace(/\/$/, "");
 
-export type SortKey = "added" | "plays" | "alpha";
+export type SortKey = "added" | "plays";
+/** How far back the most played are counted. */
+export type Period = "24h" | "7d" | "30d" | "all";
 
 export interface ShowListItem {
   slug: string;
@@ -20,6 +22,8 @@ export interface ShowListItem {
   streamablePartCount: number;
   streamUrl: string | null;
   plays: number;
+  /** Plays in the period, in a list of the most played. */
+  periodPlays?: number;
   displays: number;
   /** Highlighted description snippet (universal search keyword matches; safe HTML). */
   snippet?: string;
@@ -63,6 +67,8 @@ export interface CategoryGroupDetail extends ListResult {
 export interface ListResult {
   items: ShowListItem[];
   total: number;
+  /** How many of them were played in the period; in a list of the most played. */
+  played?: number;
   page: number;
   pageSize: number;
 }
@@ -201,7 +207,7 @@ function beacon(path: string): void {
 }
 
 export const api = {
-  shows: (p: { q?: string; programme?: string; source?: string; sort?: SortKey; page?: number }) =>
+  shows: (p: { q?: string; programme?: string; source?: string; sort?: SortKey; period?: Period; page?: number }) =>
     getJSON<ListResult>("/api/shows", p),
   show: (slug: string) => getJSON<ShowDetail>(`/api/shows/${encodeURIComponent(slug)}`),
   showTranscript: (slug: string) =>

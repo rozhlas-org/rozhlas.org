@@ -1,7 +1,7 @@
 // View renderers. Each exported view is async: it fetches from the API and returns an HTML
 // string (plus the document <title>). The router in app.ts swaps the result into #app.
 
-import { api, orNull, type CategoryGroup, type ListResult, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
+import { api, orNull, type CategoryGroup, type ListResult, type Period, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
 import {
   attr, countOf, countParts, countShows, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
   formatLength, formatTime, ownPartTitle, splitTitle, stripHtml, titleHtml,
@@ -174,7 +174,7 @@ export function playPill(s: Pick<ShowListItem, "slug" | "title" | "durationSec" 
 }
 
 interface CardOpts {
-  /** Show how often it was played (the list is sorted by it). */
+  /** Say how often it was played, in the period if it was; the list is sorted by it. */
   plays?: boolean;
   /** The editor's reason to listen. */
   note?: string | null;
@@ -194,13 +194,14 @@ function showCard(s: ShowListItem, opts: CardOpts = {}): string {
   // star (favourites are per whole show).
   const isPart = s.partIdx != null;
   const programme = s.showName && !s.title.startsWith(s.showName) ? s.showName : "";
+  const plays = opts.plays ? s.periodPlays || s.plays : 0;
   const meta = factLine([
     isPart && `${s.partIdx}. díl`,
     t.by,
     programme,
     formatDay(s.publishedAt),
     !isPart && n > 1 && countParts(n),
-    opts.plays && s.plays > 0 && `${formatCount(s.plays)} přehrání`,
+    plays > 0 && `${formatCount(plays)}\u00a0přehrání`,
   ]);
 
   const length = formatLength(s.durationSec);
@@ -271,38 +272,52 @@ function searchField(q: string, opts: { action: string; name: string; label: str
 
 // ---- Pořady (home and the plain list) ----
 
-const SORTS: [SortKey, string, string][] = [
-  ["added", "Nejnovější", "Nejnovější pořady"],
-  ["plays", "Nejhranější", "Nejhranější pořady"],
-  ["alpha", "Abecedně", "Pořady podle abecedy"],
+/** What the most played are counted from: the first is what you get, the others can be picked. */
+const PERIODS: [Period, string, string][] = [
+  ["24h", "24 hodin", "za 24 hodin"],
+  ["7d", "7 dní", "za 7 dní"],
+  ["30d", "Měsíc", "za měsíc"],
+  ["all", "Celkem", "celkem"],
 ];
+
+/** The list's address with some params changed, from its first page. */
+function listHref(params: URLSearchParams, change: Record<string, string | null>): string {
+  const p = new URLSearchParams(params);
+  for (const [key, val] of Object.entries({ ...change, page: null })) val === null ? p.delete(key) : p.set(key, val);
+  const qs = p.toString();
+  return `/${qs ? `?${qs}` : ""}`;
+}
 
 function sortControl(current: SortKey, params: URLSearchParams): string {
   return segments(
     "Řazení",
-    SORTS.map(([key, label]) => {
-      const p = new URLSearchParams(params);
-      if (key === "added") p.delete("sort");
-      else p.set("sort", key);
-      p.delete("page");
-      const qs = p.toString();
-      return { label, href: `/${qs ? `?${qs}` : ""}`, active: current === key };
-    }),
+    [
+      { label: "Nejnovější", href: listHref(params, { sort: null, period: null }), active: current === "added" },
+      { label: "Nejposlouchanější", href: listHref(params, { sort: "plays" }), active: current === "plays" },
+    ],
     { stay: true },
   );
+}
+
+function periodControl(current: Period, params: URLSearchParams): string {
+  const chips = PERIODS.map(([key, label], i) => {
+    const on = key === current;
+    return `<a class="chip${on ? " is-active" : ""}" data-stay href="${attr(listHref(params, { period: i ? key : null }))}"${on ? ` aria-current="true"` : ""}>${label}</a>`;
+  });
+  return `<div class="chips" role="group" aria-label="Období">${chips.join("")}</div>`;
 }
 
 export async function browseView(params: URLSearchParams): Promise<ViewResult> {
   const q = params.get("q") ?? undefined;
   const programme = params.get("programme") ?? undefined;
   const source = params.get("source") ?? undefined;
-  const sortRaw = params.get("sort");
-  const sort: SortKey = sortRaw === "plays" || sortRaw === "alpha" ? sortRaw : "added";
+  const byPlays = params.get("sort") === "plays";
+  const [period, , when] = PERIODS.find(([key]) => key === params.get("period")) ?? PERIODS[0]!;
   const page = params.get("page") ? Number(params.get("page")) : 1;
   // What to listen to next belongs on the bare main page only (no filter/search/paging).
   const isHome = !q && !programme && !source && page === 1;
   const [data, sels, recs] = await Promise.all([
-    api.shows({ q, programme, source, sort, page }),
+    api.shows({ q, programme, source, sort: byPlays ? "plays" : "added", period: byPlays ? period : undefined, page }),
     isHome ? api.selections().catch(() => []) : Promise.resolve([]),
     isHome ? api.recommendations({ limit: 5 }).catch(() => null) : Promise.resolve(null),
   ]);
@@ -311,33 +326,51 @@ export async function browseView(params: URLSearchParams): Promise<ViewResult> {
   if (q) qs.set("q", q);
   if (programme) qs.set("programme", programme);
   if (source) qs.set("source", source);
-  if (sort !== "added") qs.set("sort", sort);
+  const sorting: [string, string][] = byPlays ? [["sort", "plays"]] : [];
+  if (byPlays && period !== "24h") sorting.push(["period", period]);
+  for (const [key, val] of sorting) qs.set(key, val);
   const base = `/?${qs.toString()}${qs.toString() ? "&" : ""}`;
 
   const level = isHome ? "h2" : "h1";
-  const heading = programme ?? (q ? `Názvy s „${q}“` : SORTS.find(([k]) => k === sort)![2]);
+  const sorted = byPlays ? `Nejposlouchanější ${when}` : "Nejnovější pořady";
+  const heading = programme ?? (q ? `Názvy s „${q}“` : sorted);
+  const listed = countShows(byPlays ? data.played! : data.total); // the period's own shows, the rest is under its own heading
   const filter =
     `<form class="filter${q ? " is-open" : ""}" id="filter" action="/" method="get" role="search" aria-label="Filtrovat názvy">` +
     `<label class="field field--s">${icon("search", "icon--s")}<input type="search" name="q" value="${attr(q ?? "")}" placeholder="Filtrovat názvy" aria-label="Filtrovat pořady podle názvu" enterkeyhint="search" autocomplete="off" /></label>` +
     (source ? `<input type="hidden" name="source" value="${attr(source)}" />` : "") +
-    (sort !== "added" ? `<input type="hidden" name="sort" value="${attr(sort)}" />` : "") +
+    sorting.map(([key, val]) => `<input type="hidden" name="${key}" value="${val}" />`).join("") +
     `</form>`;
-  const cards: CardOpts = { plays: sort === "plays", heading: isHome ? "h3" : "h2" };
+  const cards: CardOpts = { plays: byPlays, heading: isHome ? "h3" : "h2" };
   if (recs?.items.length) cards.load = "lazy"; // the list starts low on the screen, the covers above it go first
   const list = data.items.length
-    ? showGrid(data.items, cards) + pagination(data.page, data.pageSize, data.total, base)
+    ? (byPlays ? mostPlayed(data, period, when, cards) : showGrid(data.items, cards)) + pagination(data.page, data.pageSize, data.total, base)
     : emptyState("Žádný název neodpovídá", "Hledání projde i popisy a přepisy pořadů.", q ? { href: `/omnisearch?q=${encodeURIComponent(q)}`, label: `Hledat „${q}“ všude` } : TO_SHOWS);
   return {
     title: paged(programme ?? "Pořady", page),
-    say: aloud(`${heading}, ${countShows(data.total)}`),
+    say: aloud(`${sorted}, ${listed}`),
     html:
       (isHome ? `<h1 class="vh">Pořady</h1><section class="narrow-only">${searchField("", { action: "/omnisearch", name: "Hledat pořad", label: "Název, autor nebo téma" })}</section>` : "") +
       (isHome ? resumeSection() + recommendationsSection(recs?.items ?? [], recs?.total ?? 0) + selectionsSection(sels) : "") +
-      `<section><div class="head"><${level}>${esc(heading)}</${level}><span class="muted">${spoken(countShows(data.total))}</span></div>` +
-      `<div class="toolbar">${sortControl(sort, params)}` +
-      `<button class="icon-btn filter-toggle" type="button" aria-label="Filtrovat názvy" aria-expanded="${q ? "true" : "false"}" aria-controls="filter">${tip("Filtrovat názvy", icon("search"))}</button>${filter}</div>` +
+      `<section><div class="head"><${level}>${esc(heading)}</${level}><span class="muted">${spoken(heading === sorted ? listed : countShows(data.total))}</span></div>` +
+      `<div class="toolbar">${sortControl(byPlays ? "plays" : "added", params)}` +
+      `<button class="icon-btn filter-toggle" type="button" aria-label="Filtrovat názvy" aria-expanded="${q ? "true" : "false"}" aria-controls="filter">${tip("Filtrovat názvy", icon("search"))}</button>${byPlays ? periodControl(period, params) : ""}${filter}</div>` +
       `${list}</section>`,
   };
+}
+
+/** What was played in the period, and under it all the others: sorting doesn't hide anything. */
+function mostPlayed(data: ListResult, period: Period, when: string, cards: CardOpts): string {
+  const n = data.items.filter((s) => s.periodPlays).length;
+  const rest = data.items.slice(n);
+  const all = period === "all";
+  const below: CardOpts = { ...cards, heading: "h3" };
+  if (n) below.load = "lazy";
+  return (
+    (data.played ? "" : `<p class="muted">Nikdo tu ${all ? "zatím" : when} nic neposlouchal.</p>`) +
+    (n ? showGrid(data.items.slice(0, n), cards) : "") +
+    (rest.length ? `<h2 class="subhead">${all ? "Ostatní pořady" : "Nejposlouchanější celkem"}</h2>${showGrid(rest, below)}` : "")
+  );
 }
 
 /** "Co k poslechu" home section — newest editorial picks. Hidden when there are none. */

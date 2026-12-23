@@ -1,17 +1,10 @@
+import { row, sqlite } from "./db.ts";
 import { beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { Hono } from "hono";
 import { BOARD_TEXTS } from "../src/admin/board-texts.ts";
 import { ago, day, dayTime, dots, evenSchedule, formatBytes, percent, splitSource, took } from "../src/admin/format.ts";
 
-// Core opens the DB on load — point it at a fresh throwaway file.
-const TEST_DB = "/tmp/rozhlas-admin-test.db";
-for (const suffix of ["", "-wal", "-shm"]) rmSync(TEST_DB + suffix, { force: true });
-process.env.DATABASE_PATH = TEST_DB;
-process.env.ADMIN_PASSWORD = "heslo";
-process.env.SESSION_SECRET = "tajemství";
-const { sqlite, db, databaseFile } = await import("@rozhlas/core");
 const { adminAuth, adminAuthRoutes, sameOrigin } = await import("../src/admin-auth.ts");
 const { adminAssets, ASSETS } = await import("../src/admin/assets.ts");
 const { adminSelections } = await import("../src/admin/selections.tsx");
@@ -26,12 +19,8 @@ let cookie = "";
 const get = (path: string, headers = {}) => admin.request(path, { headers: { cookie, ...headers } });
 const post = (path: string, body: Record<string, string>, headers = {}) =>
   admin.request(path, { method: "POST", body: new URLSearchParams(body), headers: { host: "admin.example", cookie, ...headers } });
-const row = <T = any>(sql: string) => sqlite.query(sql).get() as T;
 
 beforeAll(async () => {
-  if (!databaseFile.startsWith("/tmp/")) throw new Error(`refusing to test on ${databaseFile}`);
-  const { migrate } = await import("drizzle-orm/bun-sqlite/migrator");
-  migrate(db, { migrationsFolder: resolve(import.meta.dir, "../../core/drizzle") });
   sqlite.run("INSERT INTO shows(id, source_key, source_id, slug, title, created_at, updated_at) VALUES (7, 'a', '1', 'krakatit', 'Karel Čapek: Krakatit', 0, 0)");
   cookie = (await post("/admin/login", { password: "heslo" })).headers.get("set-cookie")!.split(";")[0]!;
 });

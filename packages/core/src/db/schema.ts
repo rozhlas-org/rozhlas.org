@@ -65,6 +65,20 @@ export const shows = sqliteTable(
   }),
 );
 
+/** When shows were played, hour by hour; "most played in the last 24 hours" is added up from it.
+ *  `shows.plays` is the total and counts the time before this table too. */
+export const showPlays = sqliteTable(
+  "show_plays",
+  {
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(), // when it began
+    showId: integer("show_id")
+      .notNull()
+      .references(() => shows.id, { onDelete: "cascade" }),
+    plays: integer("plays").notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.hour, t.showId] }) }), // hour first: read as "since then"
+);
+
 /** Multi-part shows / episode segments. */
 export const showParts = sqliteTable(
   "show_parts",
