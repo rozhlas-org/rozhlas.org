@@ -337,7 +337,7 @@ document.addEventListener("error", (e) => {
 // "Vymazat" of the history, the favourites and the past searches (two-step confirm, then re-render).
 document.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".history-clear, .fav-clear, .search-clear");
-  if (!btn || !confirmed(btn)) return;
+  if (!btn || !confirmed(e, btn)) return;
   if (btn.classList.contains("fav-clear")) clearFavourites();
   else if (btn.classList.contains("search-clear")) clearSearches();
   else clearHistory();

@@ -12,20 +12,24 @@ export function announce(text: string): void {
   setTimeout(() => line.remove(), SAID_MS);
 }
 
-const SHOWN_MS = 6000;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Show it and say it. An action stays in the page after the line has gone, for those who take
- *  longer to get to it: it shows again when the focus reaches it (styles.css). */
+ *  longer to get to it: it shows again when the focus reaches it. */
 export function notice(text: string, action?: { label: string; run: () => void }): void {
   const el = document.getElementById("player-notice")!;
   const hide = () => {
-    // not while it's being read or reached for
-    if (el.matches(":hover, :focus-within")) timer = setTimeout(hide, 1000);
+    // not while it's being read or reached for; a focus that came after a tap doesn't count
+    if (el.matches(":hover") || el.querySelector(":focus-visible")) timer = setTimeout(hide, 1000);
     else {
       el.classList.remove("is-shown");
       if (!action) el.textContent = "";
     }
+  };
+  const show = () => {
+    el.classList.add("is-shown");
+    clearTimeout(timer);
+    timer = setTimeout(hide, 4000 + 70 * text.length); // time to read it and to reach the button
   };
   el.textContent = text;
   if (action) {
@@ -37,29 +41,49 @@ export function notice(text: string, action?: { label: string; run: () => void }
       el.textContent = "";
       action.run();
     });
+    btn.addEventListener("focus", show);
     el.append(" ", btn);
   }
-  announce(action ? `${text}. Tlačítko ${action.label} je v přehrávači.` : text);
-  el.classList.add("is-shown");
-  clearTimeout(timer);
-  timer = setTimeout(hide, SHOWN_MS);
+  announce(action ? `${text.replace(/\.?$/, ".")} Tlačítko ${action.label} je v přehrávači.` : text);
+  show();
 }
 
-/** A button that deletes things asks first: one press changes its label, the next one counts.
- *  Going elsewhere calls it off. */
-export function confirmed(btn: HTMLButtonElement): boolean {
-  if (btn.dataset.confirm) return true;
-  const label = btn.textContent;
-  btn.dataset.confirm = "1";
-  btn.textContent = "Opravdu vymazat?";
+const DOUBLE_MS = 500;
+let asking: { btn: HTMLButtonElement; since: number; callOff: () => void } | undefined;
+
+/** A button that deletes things asks first: one press turns it into the question, the next one
+ *  counts. Going elsewhere or Escape calls it off. A double click or a key held down is one press. */
+export function confirmed(press: Event, btn: HTMLButtonElement, question = "Opravdu vymazat?"): boolean {
+  if (asking?.btn === btn) {
+    // when it was pressed, not now: a busy phone gets to the second half of a double tap late
+    if (press.timeStamp - asking.since < DOUBLE_MS) return false;
+    asking.callOff();
+    return true;
+  }
+  asking?.callOff();
+  const label = btn.innerHTML;
+  const over = new AbortController();
+  const callOff = () => {
+    asking = undefined;
+    over.abort();
+    delete btn.dataset.confirm;
+    btn.innerHTML = label;
+  };
+  asking = { btn, since: press.timeStamp, callOff };
+  btn.dataset.confirm = "";
+  btn.textContent = question;
   announce("Potvrdíte dalším stisknutím.");
+  const { signal } = over;
+  btn.addEventListener("blur", callOff, { signal });
+  // Safari doesn't focus a button that is tapped, so it doesn't blur either
+  document.addEventListener("pointerdown", (e) => btn.contains(e.target as Node) || callOff(), { signal });
   btn.addEventListener(
-    "blur",
-    () => {
-      delete btn.dataset.confirm;
-      btn.textContent = label;
+    "keydown",
+    (e) => {
+      if (e.key === "Escape") callOff();
+      if (e.key === "Escape" || e.repeat) e.preventDefault();
     },
-    { once: true },
+    { signal },
   );
   return false;
 }
