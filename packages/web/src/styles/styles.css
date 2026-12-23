@@ -157,7 +157,7 @@ h1:focus { outline: none; } /* app.ts puts the focus there after moving to anoth
   .site-main { padding-top: var(--s4); }
   .site-main > section + section { margin-top: var(--s12); }
   .tabbar, .narrow-only { display: none !important; }
-  .site-main > .narrow-only + section { margin-top: 0; }
+  .site-main > .narrow-only + section, .site-main > .narrow-only + [hidden] + section { margin-top: 0; }
 }
 /* on a phone the switch above already says which list this is */
 @media (max-width: 859px) {
@@ -460,6 +460,25 @@ h1:focus { outline: none; } /* app.ts puts the focus there after moving to anoth
 .load-more { margin-top: var(--s8); text-align: center; }
 @media (min-width: 640px) { .pagination { justify-content: center; gap: var(--s6); } }
 
+/* what was searched for: listed on the empty search page, dropped down from any other field */
+form[role="search"] { position: relative; }
+.recent { max-width: 44rem; margin-top: var(--s6); }
+.recent__head { display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; }
+.recent__head h2 { font-size: 1.125rem; line-height: 1.5rem; }
+.recent__head .btn { margin-right: calc(-1 * var(--s3)); }
+.recent-drop { position: absolute; z-index: 45; inset: calc(100% + var(--s2)) 0 auto; padding: var(--s1); border-radius: var(--r-m); background: var(--raised); box-shadow: var(--shadow); }
+:is(.recent, .recent-drop) li { display: flex; align-items: center; }
+:is(.recent, .recent-drop) a { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s3); min-height: 2.75rem; border-radius: var(--r-s); text-decoration: none; }
+:is(.recent, .recent-drop) .icon { color: var(--muted); }
+:is(.recent, .recent-drop) a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent .icon-btn { margin-right: calc(-1 * var(--s3)); }
+.recent-drop a { padding: 0 var(--s2); }
+.recent-drop a:focus-visible { outline-offset: -3px; }
+@media (hover: hover) and (pointer: fine) {
+  .recent a:hover span { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 0.2em; }
+  .recent-drop a:hover { background: var(--fill); }
+}
+
 /* nothing here yet, not found, something failed */
 .empty { display: grid; justify-items: start; gap: var(--s2); max-width: 36rem; padding: var(--s8) 0; color: var(--muted); }
 .empty h1, .empty h2 { color: var(--text); }
@@ -494,13 +513,28 @@ h1:focus { outline: none; } /* app.ts puts the focus there after moving to anoth
 
 /* started and not finished ("Rozposlouchané") */
 .resume { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2) var(--s6); }
-.resume__item { position: relative; display: flex; align-items: center; gap: var(--s3); }
+.resume__item { position: relative; touch-action: pan-y; } /* sideways is ours (resume.ts) */
+.resume__row { position: relative; display: flex; align-items: center; gap: var(--s3); }
 .resume__item .cover { width: 3.5rem; }
 .resume__text { flex: 1; min-width: 0; }
 .resume__text a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; text-decoration: none; }
 .resume__text a::after { content: ""; position: absolute; inset: 0; }
 .resume__text span { color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
 .resume__item .icon-btn { z-index: 1; color: var(--text); background: var(--fill); }
+/* on its way out: what's under the row says what letting go will do, dark once it will */
+.resume__under { display: none; }
+.is-swiped { overflow: hidden; border-radius: var(--r-s); }
+.is-swiped .resume__row { background: var(--page); }
+.is-swiped .resume__under { position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); padding: 0 var(--s4); background: var(--fill); color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.is-right .resume__under { justify-content: flex-start; }
+.is-armed .resume__under { background: var(--text); color: var(--page); }
+/* a mouse and a keyboard get a button instead; a screen reader finds it too */
+.resume__item .resume__remove { background: none; color: var(--muted); }
+.resume__remove:not(:focus-visible) { position: absolute; right: 3.5rem; opacity: 0; pointer-events: none; }
+@media (hover: hover) and (pointer: fine) {
+  .resume__item:hover .resume__remove { position: static; opacity: 1; pointer-events: auto; }
+  .resume__item .resume__remove:hover { color: var(--text); background: var(--fill); }
+}
 @media (min-width: 640px) { .resume { grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); } }
 
 /* ===== show page ===== */
@@ -693,10 +727,11 @@ h1:focus { outline: none; } /* app.ts puts the focus there after moving to anoth
 .player__open { position: absolute; inset: 0 7rem 0 0; }
 .player__open:focus-visible { outline-offset: -3px; }
 .player__close, .player__extra { display: none; }
-/* read out always, shown only when something went wrong */
-.player__status:not(.is-failed) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.player__status.is-failed { position: absolute; z-index: 2; bottom: calc(100% + var(--s3)); left: var(--gutter); right: var(--gutter); width: fit-content; margin: 0 auto; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--text); color: var(--page); font-size: 0.875rem; line-height: 1.25rem; box-shadow: var(--shadow); }
-.is-open .player__status.is-failed { bottom: auto; top: calc(var(--s16) + env(safe-area-inset-top, 0px)); }
+/* read out always, shown when it matters (notice.ts) */
+.player__status:not(.is-shown) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.player__status.is-shown { position: absolute; z-index: 2; bottom: calc(100% + var(--s3)); left: var(--gutter); right: var(--gutter); width: fit-content; margin: 0 auto; padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--text); color: var(--page); font-size: 0.875rem; line-height: 1.25rem; box-shadow: var(--shadow); }
+.player__status button { margin: calc(-1 * var(--s3)) calc(-1 * var(--s4)) calc(-1 * var(--s3)) 0; padding: var(--s3) var(--s4); font-weight: 700; text-decoration: underline; text-underline-offset: 0.2em; }
+.is-open .player__status.is-shown { bottom: auto; top: calc(var(--s16) + env(safe-area-inset-top, 0px)); }
 .badge { min-width: 1.25rem; padding: 0 var(--s1); border-radius: var(--r-full); background: var(--text); color: var(--page); font-size: 0.75rem; line-height: 1.25rem; font-weight: 700; text-align: center; }
 .badge--bump { animation: bump 300ms var(--ease-out); }
 @keyframes bump { 40% { transform: scale(1.3); } }

@@ -13,7 +13,7 @@ const mem: Record<string, string> = {};
   },
 };
 
-const { lastPlayed, resumeStartIndex, showHasProgress } = await import("../src/scripts/progress.ts");
+const { keepPlace, lastPlayed, putAway, resumeStartIndex, showHasProgress } = await import("../src/scripts/progress.ts");
 
 const NS = "rozhlas:progress:v1";
 type Entry = { t: number; done: boolean; at?: number };
@@ -88,4 +88,37 @@ test("lastPlayed: the most recent part and how many are finished", () => {
   seed("s", { 1: { t: 42, done: false, at: 100 }, 2: { t: 0, done: true, at: 200 } }); // a changed store is read again
   expect(lastPlayed("s")).toMatchObject({ idx: "2", done: true, finished: 1 });
   expect(lastPlayed("other")).toBeUndefined();
+});
+
+test("put away: the place in the show stays, and it can come back", () => {
+  seed("s", { 1: { t: 0, done: true, at: 100 }, 2: { t: 42, done: false, at: 200 } });
+  putAway("s", true);
+  expect(lastPlayed("s")).toMatchObject({ idx: "2", t: 42, away: true });
+  expect(resumeStartIndex("s", parts(1, 2))).toBe(1);
+  putAway("s", false);
+  expect(lastPlayed("s")).toMatchObject({ idx: "2", t: 42 });
+  expect(lastPlayed("s")!.away).toBeUndefined();
+  putAway("unknown", true); // nothing was played: nothing to mark
+  expect(Object.keys(JSON.parse(mem[NS]!))).toEqual(["s#1", "s#2"]);
+});
+
+test("leaving a recording saves the exact place, and playing it again ends being away", () => {
+  class Audio {
+    dataset: Record<string, string> = { pkey: "s#1" };
+    constructor(public currentTime: number, public duration: number) {}
+  }
+  (globalThis as { HTMLAudioElement?: unknown }).HTMLAudioElement = Audio;
+  const leave = (at: number, dur = 100.2) => keepPlace(new Audio(at, dur) as unknown as HTMLAudioElement);
+  leave(0.5); // not started yet
+  expect(lastPlayed("s")).toBeUndefined();
+  leave(50.4);
+  putAway("s", true);
+  leave(51.5);
+  expect(lastPlayed("s")).toMatchObject({ t: 51.5, done: false, dur: 100 });
+  expect(lastPlayed("s")!.away).toBeUndefined();
+  leave(100); // the very end isn't a place to go on from
+  expect(lastPlayed("s")!.t).toBe(51.5);
+  seed("s", { 1: { t: 0, done: true, at: 100 } });
+  leave(20); // heard to the end already
+  expect(lastPlayed("s")).toMatchObject({ t: 0, done: true });
 });

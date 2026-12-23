@@ -29,7 +29,12 @@ often in the dark. Many visitors are locked out of playback and only browse.
 - **A play button says what it will play:** the length, what is left of a started recording (with
   the heard part filled in), or the díl you are on.
 - **Resuming** comes first on the home page ("Rozposlouchané"), without the show that is already
-  in the player.
+  in the player. The two trade places at once when another show starts. A row can be swiped away
+  (a mouse and a keyboard get a button); that never deletes the place in the recording, playing
+  the show again brings the row back, and "Vrátit" undoes it.
+- **Past searches** drop down from a search field and are listed on the empty search page, in
+  place of the examples. They stay in the browser and can be removed one by one or all at once.
+- **Messages** show in one line above the player (notice.ts): a failure, or something to take back.
 - **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
 - **Navigation:** on a phone four tabs within thumb reach, a compact player above them that opens
   to full screen; on a wide screen a header and a one-row player.

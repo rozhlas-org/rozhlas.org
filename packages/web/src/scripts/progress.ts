@@ -17,6 +17,7 @@ export interface PartProgress {
   done: boolean; // listened to the end
   at?: number; // epoch ms of the last save — picks the most-recently-played part (legacy entries: 0)
   dur?: number; // the recording's length in seconds (absent in older entries)
+  away?: true; // taken out of "Rozposlouchané"; the next save, so playing it again, drops this
 }
 
 type Store = Record<string, PartProgress>;
@@ -71,6 +72,17 @@ export function lastPlayed(slug: string): LastPlayed | undefined {
   return lastBySlug.get(slug);
 }
 
+/** Take a show out of "Rozposlouchané", or put it back. The place in it stays. */
+export function putAway(slug: string, away: boolean): void {
+  const last = lastPlayed(slug);
+  if (!last) return;
+  const s = readAll();
+  const p = s[`${slug}#${last.idx}`]!;
+  if (away) p.away = true;
+  else delete p.away;
+  writeAll(s);
+}
+
 /** True if any of a show's parts has saved progress (drives the "Pokračovat" affordance). */
 export function showHasProgress(slug: string, parts: { idx: string | number }[]): boolean {
   const s = readAll();
@@ -121,6 +133,13 @@ function tracked(t: EventTarget | null): t is HTMLAudioElement {
 function savePlace(a: HTMLAudioElement, at: number): void {
   const dur = Number.isFinite(a.duration) ? Math.round(a.duration) : undefined;
   save(a.dataset[PKEY]!, { t: a.currentTime, done: false, at, dur });
+}
+
+/** Save the place at once: on a pause, and when another recording takes over the player. */
+export function keepPlace(a: HTMLAudioElement): void {
+  if (!tracked(a) || getProgress(a.dataset[PKEY]!)?.done) return;
+  const nearEnd = a.duration > 0 && a.currentTime >= a.duration - 1;
+  if (a.currentTime > 1 && !nearEnd) savePlace(a, Date.now());
 }
 
 function markDone(a: HTMLAudioElement): void {
@@ -176,17 +195,7 @@ export function wireAudioProgress(): void {
   );
 
   // Persist immediately on pause (covers navigating away mid-part).
-  document.addEventListener(
-    "pause",
-    (e) => {
-      const a = e.target;
-      if (!tracked(a)) return;
-      if (getProgress(a.dataset[PKEY]!)?.done) return;
-      const nearEnd = a.duration > 0 && a.currentTime >= a.duration - 1;
-      if (a.currentTime > 1 && !nearEnd) savePlace(a, Date.now());
-    },
-    true,
-  );
+  document.addEventListener("pause", (e) => keepPlace(e.target as HTMLAudioElement), true);
 
   // Mark a part listened once it finishes.
   document.addEventListener(

@@ -16,6 +16,11 @@ export function attr(s: unknown): string {
   return esc(s);
 }
 
+/** "a · b · c" from the parts that exist; the dot stays with the word before it. */
+export function dots(parts: (string | null | undefined | false)[]): string {
+  return parts.filter(Boolean).map((p) => esc(p)).join("\u00a0· ");
+}
+
 export function formatDuration(sec?: number | null): string {
   if (!sec || sec <= 0) return "";
   sec = Math.floor(sec); // positions are floats (audio.currentTime) — keep mm:ss clean
