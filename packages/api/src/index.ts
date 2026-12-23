@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { serveStatic } from "hono/bun";
 import { sql } from "drizzle-orm";
 import { config, createLogger, db } from "@rozhlas/core";
-import { connection, mountBullBoard } from "@rozhlas/jobs";
+import { connection } from "@rozhlas/jobs";
 import { apiRoutes } from "./routes/api.ts";
-import { adminAuth, adminAuthRoutes } from "./admin-auth.ts";
+import { adminAuth, adminAuthRoutes, sameOrigin } from "./admin-auth.ts";
+import { adminAssets } from "./admin/assets.ts";
+import { mountBoard } from "./admin/board.tsx";
 import { adminDashboard } from "./admin/dashboard.tsx";
 import { adminSelections } from "./admin/selections.tsx";
 import { adminCategoryGroups } from "./admin/category-groups.tsx";
@@ -59,18 +60,14 @@ app.route("/api", apiRoutes);
 // whitelists the login/logout routes); then the operator dashboard at /admin,
 // then the Bull Board at /admin/jobs.
 app.use("/admin", adminAuth);
-app.use("/admin/*", adminAuth);
+app.use("/admin/*", sameOrigin, adminAuth);
 app.route("/", adminAuthRoutes);
+app.route("/admin/assets", adminAssets);
 app.route("/admin/selections", adminSelections); // before the dashboard mount (more specific)
 app.route("/admin/category-groups", adminCategoryGroups);
 app.route("/admin/recommendations", adminRecommendations);
 app.route("/admin", adminDashboard);
-// Bull Board's SPA lives at the trailing-slash base (it emits <base href="/admin/jobs/">),
-// but the Hono mount below only answers the no-slash path — so reloading or bookmarking
-// the canonical /admin/jobs/ URL 404s. Redirect the trailing slash to the no-slash path
-// the mount serves. (Registered before the mount so it matches first.)
-app.get(`${config.BULL_BOARD_PATH}/`, (c) => c.redirect(config.BULL_BOARD_PATH));
-mountBullBoard(app, config.BULL_BOARD_PATH, serveStatic);
+mountBoard(app);
 
 log.info("api listening", { port: config.API_PORT, board: config.BULL_BOARD_PATH });
 

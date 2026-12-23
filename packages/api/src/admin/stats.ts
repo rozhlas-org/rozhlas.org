@@ -3,9 +3,13 @@
 // JSON endpoint (/admin/stats.json) for auto-refresh.
 import { sql, count, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { db, schema } from "@rozhlas/core";
-import { allQueues } from "@rozhlas/jobs";
+import { allQueues, connection, type QueueName } from "@rozhlas/jobs";
+import { artworkForShows } from "../queries.ts";
 
 const { shows, audioFiles, sources, scrapeRuns, showEmbeddings, people } = schema;
+
+/** What the overview calls recent. */
+export const RECENT_MS = 24 * 3_600_000;
 
 const scalar = async (q: Promise<{ v: number | null }[]>): Promise<number> =>
   Number((await q)[0]?.v ?? 0);
@@ -102,6 +106,7 @@ export async function sourceStats(): Promise<SourceStat[]> {
 export interface RunRow {
   id: number;
   sourceKey: string;
+  title: string | null;
   startedAt: Date;
   finishedAt: Date | null;
   status: string;
@@ -111,16 +116,38 @@ export interface RunRow {
   error: string | null;
 }
 
-export async function recentRuns(limit = 12): Promise<RunRow[]> {
-  return db.select().from(scrapeRuns).orderBy(desc(scrapeRuns.startedAt)).limit(limit) as Promise<RunRow[]>;
+/** Runs of the last 24 hours, newest first, and the last one there was if that's none. There's no
+ *  index on the start; ids grow with it, and a thousand runs is several days of them. */
+export async function recentRuns(): Promise<{ runs: RunRow[]; lastAt: Date | null }> {
+  const rows = await db
+    .select({
+      id: scrapeRuns.id,
+      sourceKey: scrapeRuns.sourceKey,
+      title: sources.title,
+      startedAt: scrapeRuns.startedAt,
+      finishedAt: scrapeRuns.finishedAt,
+      status: scrapeRuns.status,
+      discovered: scrapeRuns.discovered,
+      succeeded: scrapeRuns.succeeded,
+      failed: scrapeRuns.failed,
+      error: scrapeRuns.error,
+    })
+    .from(scrapeRuns)
+    .leftJoin(sources, eq(sources.key, scrapeRuns.sourceKey))
+    .orderBy(desc(scrapeRuns.id))
+    .limit(1000);
+  const since = Date.now() - RECENT_MS;
+  return { runs: rows.filter((r) => r.startedAt.getTime() > since), lastAt: rows[0]?.startedAt ?? null };
 }
 
 export interface QueueStat {
-  name: string;
+  name: QueueName;
   waiting: number;
   active: number;
   completed: number;
   failed: number;
+  /** of those, in the last 24 hours (failed jobs are kept for a month) */
+  failedLately: number;
   delayed: number;
 }
 
@@ -128,12 +155,15 @@ export async function queueStats(): Promise<QueueStat[]> {
   return Promise.all(
     allQueues().map(async (q) => {
       const c = await q.getJobCounts("waiting", "active", "completed", "failed", "delayed");
+      // BullMQ keeps failed jobs in a set ordered by when they failed.
+      const failedLately = await connection.zcount(q.toKey("failed"), Date.now() - RECENT_MS, "+inf");
       return {
-        name: q.name,
+        name: q.name as QueueName,
         waiting: c.waiting ?? 0,
         active: c.active ?? 0,
         completed: c.completed ?? 0,
         failed: c.failed ?? 0,
+        failedLately,
         delayed: c.delayed ?? 0,
       };
     }),
@@ -146,14 +176,17 @@ export interface RecentShow {
   showName: string | null;
   sourceKey: string;
   createdAt: Date;
+  artworkUrl: string | null;
 }
 
 export async function recentShows(limit = 8): Promise<RecentShow[]> {
-  return db
-    .select({ slug: shows.slug, title: shows.title, showName: shows.showName, sourceKey: shows.sourceKey, createdAt: shows.createdAt })
+  const rows = await db
+    .select({ id: shows.id, slug: shows.slug, title: shows.title, showName: shows.showName, sourceKey: shows.sourceKey, createdAt: shows.createdAt })
     .from(shows)
     .orderBy(desc(shows.createdAt))
     .limit(limit);
+  const art = await artworkForShows(rows.map((r) => r.id));
+  return rows.map(({ id, ...r }) => ({ ...r, artworkUrl: art.get(id) ?? null }));
 }
 
 export interface RecentPin {
@@ -186,6 +219,7 @@ export interface DashboardData {
   catalog: CatalogStats;
   sources: SourceStat[];
   runs: RunRow[];
+  lastRunAt: Date | null;
   queues: QueueStat[];
   recentShows: RecentShow[];
   recentPins: RecentPin[];
@@ -193,7 +227,7 @@ export interface DashboardData {
 }
 
 export async function dashboardData(): Promise<DashboardData> {
-  const [catalog, src, runs, queues, rShows, rPins] = await Promise.all([
+  const [catalog, src, { runs, lastAt }, queues, rShows, rPins] = await Promise.all([
     catalogStats(),
     sourceStats(),
     recentRuns(),
@@ -205,6 +239,7 @@ export async function dashboardData(): Promise<DashboardData> {
     catalog,
     sources: src,
     runs,
+    lastRunAt: lastAt,
     queues,
     recentShows: rShows,
     recentPins: rPins,

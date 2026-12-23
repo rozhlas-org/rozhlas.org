@@ -44,6 +44,19 @@ often in the dark. Many visitors are locked out of playback and only browse.
 - **Sizes:** everything on a 4 px grid; radii 4 / 8 / 12 / 20 / full; touch targets 44 px.
 - **Both themes** are first-class; the dark one shows elevation with lighter surfaces.
 
+## Admin
+
+`packages/api/src/admin` wears the same design: it loads this site's `tokens.css` and `styles.css`
+and adds `assets/admin.css`. A change of the site's styles shows there after the API is rebuilt.
+
+- **The overview** answers one question first: is everything running? Problems are named with a
+  link to where they are solved. The last 24 hours are drawn on the tuning scale, a tick per run.
+- **Pages work without JavaScript** as links and forms; `assets/client.ts` only swaps in what changed.
+- **Deleting** is kept away from saving and asks first, saying what goes and what stays.
+- **State** is said in words; only a failure has a colour (red, with an icon).
+- **Bull Board** is a finished app, only dressed: `assets/board.css` maps its variables to our
+  tokens, `board-texts.ts` has its Czech texts.
+
 ## Keep
 
 - A star on every card and show, a plus on every show and díl, the player always on screen, 15 s

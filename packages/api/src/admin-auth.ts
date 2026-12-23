@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { config, createLogger } from "@rozhlas/core";
+import { loginPage } from "./admin/login.tsx";
 
 // Session login+password gate in front of the Bull Board admin dashboard.
 // A signed (HMAC-SHA256) cookie carries an expiry; no server-side session store
@@ -14,6 +15,7 @@ const log = createLogger("admin-auth");
 const COOKIE = "rozhlas_admin";
 const LOGIN_PATH = "/admin/login";
 const LOGOUT_PATH = "/admin/logout";
+const ASSETS_PATH = "/admin/assets/"; // the login page needs its styles too
 const ADMIN_HOME = "/admin"; // operator dashboard
 const TTL_MS = config.SESSION_TTL_HOURS * 3600 * 1000;
 
@@ -53,31 +55,19 @@ function passwordOk(input: string): boolean {
 
 const secureCookie = config.NODE_ENV === "production";
 
-function loginPage(error?: string): string {
-  return `<!doctype html>
-<html lang="cs"><head><meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Admin — rozhlas.org</title>
-<style>
-  body{font-family:system-ui,sans-serif;background:#fff;color:#111;display:grid;place-items:center;min-height:100vh;margin:0}
-  form{border:3px solid #111;box-shadow:7px 7px 0 #00aeef;padding:28px;width:min(360px,90vw)}
-  h1{font-weight:900;text-transform:uppercase;margin:0 0 18px;font-size:28px}
-  input{width:100%;box-sizing:border-box;padding:11px;border:3px solid #111;font-size:16px;margin-bottom:14px}
-  button{font-weight:800;text-transform:uppercase;letter-spacing:1px;padding:12px 20px;background:#111;color:#fff;border:3px solid #111;box-shadow:4px 4px 0 #ec008c;cursor:pointer}
-  .err{color:#ec008c;font-weight:700;margin:0 0 14px}
-</style></head>
-<body><form method="post" action="${LOGIN_PATH}">
-  <h1>Admin</h1>
-  ${error ? `<p class="err">${error}</p>` : ""}
-  <input type="password" name="password" placeholder="Heslo" autofocus autocomplete="current-password" />
-  <button type="submit">Přihlásit</button>
-</form></body></html>`;
-}
+/** CSRF: refuse state changes sent from another site (Lax cookies aren't enough for destructive POSTs). */
+export const sameOrigin: MiddlewareHandler = async (c, next) => {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+    const origin = c.req.header("origin") || c.req.header("referer");
+    if (origin && (!URL.canParse(origin) || new URL(origin).host !== c.req.header("host"))) return c.text("bad origin", 403);
+  }
+  return next();
+};
 
-/** Guard middleware: protects /admin/* (except the login route). */
+/** Guard middleware: protects /admin/* (except the login route and static files). */
 export const adminAuth: MiddlewareHandler = async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  if (path === LOGIN_PATH || path === LOGOUT_PATH) return next();
+  if (path === LOGIN_PATH || path === LOGOUT_PATH || path.startsWith(ASSETS_PATH)) return next();
   if (!enabled) return c.text("Admin disabled: ADMIN_PASSWORD/SESSION_SECRET not set", 503);
   if (tokenValid(getCookie(c, COOKIE))) return next();
   return c.redirect(LOGIN_PATH, 302);
@@ -89,7 +79,7 @@ export const adminAuthRoutes = new Hono();
 adminAuthRoutes.get(LOGIN_PATH, (c) => {
   if (!enabled) return c.text("Admin disabled: ADMIN_PASSWORD/SESSION_SECRET not set", 503);
   if (tokenValid(getCookie(c, COOKIE))) return c.redirect(ADMIN_HOME, 302);
-  return c.html(loginPage());
+  return loginPage(c);
 });
 
 adminAuthRoutes.post(LOGIN_PATH, async (c) => {
@@ -98,7 +88,7 @@ adminAuthRoutes.post(LOGIN_PATH, async (c) => {
   const password = typeof body.password === "string" ? body.password : "";
   if (!password || !passwordOk(password)) {
     log.warn("failed admin login");
-    return c.html(loginPage("Nesprávné heslo."), 401);
+    return loginPage(c, true);
   }
   setCookie(c, COOKIE, issueToken(), {
     httpOnly: true,

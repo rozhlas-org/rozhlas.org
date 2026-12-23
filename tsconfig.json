@@ -19,6 +19,7 @@
   ],
   "exclude": [
     "node_modules",
-    "packages/web"
+    "packages/web",
+    "packages/api/src/admin/assets"
   ]
 }
