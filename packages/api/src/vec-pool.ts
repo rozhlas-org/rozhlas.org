@@ -5,8 +5,9 @@ import { ftsMatch, type FtsIndex } from "./fts.ts";
  * Off-main-thread search queries (sqlite-vec KNN + FTS5 matches). A small pool of worker
  * threads (vec-worker.ts), each with its own DB connection, so a slow vector scan or a
  * cold-cache FTS match only delays the search that asked for it — not every concurrent
- * API request. Requests go to the least-busy worker; a worker that errors or times out
- * is replaced, and the call falls back to running in-process so a search still answers.
+ * API request. Requests go to the least-busy worker; one that crashes or times out is
+ * replaced. After a crash the query runs in-process; after a timeout the search goes on
+ * without it — a query too slow for the pool would freeze every request here.
  */
 
 const log = createLogger("api:vec-pool");
@@ -23,7 +24,12 @@ export type PoolResponse =
   | { id: number; error: string; rows?: undefined };
 
 const POOL_SIZE = 2;
-const TIMEOUT_MS = 15_000;
+const TIMEOUT_MS = 6_000; // Bun drops a request that is silent for 10 s
+
+class TimeoutError extends Error {}
+let timeouts = 0;
+/** Queries given up on so far — if it grew while ranking, that ranking lacks a leg. */
+export const poolTimeouts = (): number => timeouts;
 
 interface Pending {
   resolve: (rows: VecHit[] | number[]) => void;
@@ -73,13 +79,16 @@ function run(job: PoolJob): Promise<VecHit[] | number[]> {
   const id = nextId++;
   const what = job.kind === "knn" ? `vec ${job.table}` : `fts ${job.index}`;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => replace(slot, new Error(`${what} timed out`)), TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timeouts++;
+      replace(slot, new TimeoutError(`${what} timed out`));
+    }, TIMEOUT_MS);
     slot.pending.set(id, { resolve, reject, timer });
     slot.worker.postMessage({ ...job, id } as PoolRequest);
   });
 }
 
-/** Run off-thread; on worker failure, fall back to the in-process (blocking) query. */
+/** Run off-thread; if the worker crashed, fall back to the in-process (blocking) query. */
 async function knn<T>(
   table: VecTable,
   vec: Float32Array,
@@ -90,6 +99,7 @@ async function knn<T>(
   try {
     return ((await run({ kind: "knn", table, vec, k })) as VecHit[]).map(map);
   } catch (err) {
+    if (err instanceof TimeoutError) return [];
     log.warn("vec worker failed; querying in-process", { table, err: String(err) });
     return fallback();
   }
@@ -100,6 +110,7 @@ export async function ftsMatchAsync(index: FtsIndex, match: string, limit: numbe
   try {
     return (await run({ kind: "fts", index, match, limit })) as number[];
   } catch (err) {
+    if (err instanceof TimeoutError) return [];
     log.warn("search worker failed; matching in-process", { index, err: String(err) });
     return ftsMatch(index, match, limit);
   }

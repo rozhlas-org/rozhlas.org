@@ -12,7 +12,11 @@ import * as schema from "./schema.ts";
 // the process cwd. Absolute paths (e.g. /data/rozhlas.db in Docker) pass through.
 const repoRoot = resolve(import.meta.dir, "../../../..");
 
-/** Absolute path to the SQLite file, with its parent dir ensured. */
+/**
+ * Absolute path to the SQLite file, with its parent dir ensured. Never open it by other means
+ * in a process that uses `sqlite`: closing any handle on the file drops SQLite's locks on it,
+ * and another process may then delete the WAL under us (sqlite.org/howtocorrupt.html, 2.2).
+ */
 export const databaseFile = isAbsolute(config.DATABASE_PATH)
   ? config.DATABASE_PATH
   : resolve(repoRoot, config.DATABASE_PATH);

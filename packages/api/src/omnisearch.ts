@@ -1,6 +1,6 @@
 import { sqlite, toFtsQuery, type KnnHit } from "@rozhlas/core";
 import { embedQuery } from "./query-embed.ts";
-import { ftsMatchAsync, knnShowsAsync } from "./vec-pool.ts";
+import { ftsMatchAsync, knnShowsAsync, poolTimeouts } from "./vec-pool.ts";
 import { showItemsByIds, type ShowListItem } from "./queries.ts";
 import { transcriptLegs, refineStartSec, type TranscriptShowHit } from "./transcript-search.ts";
 import { parseIntent, type Intent } from "./intent.ts";
@@ -96,10 +96,14 @@ function rankCached(query: string): Promise<Ranked> {
     return hit.ranked;
   }
   // Cache the promise so concurrent identical searches share one computation;
-  // drop it on failure so the next attempt retries.
+  // drop it on failure or when a leg timed out, so the next attempt retries.
+  const before = poolTimeouts();
   const ranked = rank(query);
   rankCache.set(key, { at: Date.now(), ranked });
-  ranked.catch(() => rankCache.delete(key));
+  ranked.then(
+    () => poolTimeouts() > before && rankCache.delete(key),
+    () => rankCache.delete(key),
+  );
   while (rankCache.size > RANK_CACHE_MAX) rankCache.delete(rankCache.keys().next().value!);
   return ranked;
 }

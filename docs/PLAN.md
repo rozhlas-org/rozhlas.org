@@ -64,7 +64,7 @@ structured differently, so **each gets its own scrape strategy** (see §5).
   the server keeps no public copy outside IPFS.
 - **Access posture:** **fully public** — open site + API, IPFS CIDs/gateway links exposed
   to anyone, no auth. (Copyright/ToS risk acknowledged in §10; this is the chosen posture.)
-- **Deployment:** **Docker Compose** on this server (web · worker · transcriber · redis · ipfs · sqlite volume).
+- **Deployment:** **Docker Compose** on this server (web · worker · transcriber · db-cache · redis · ipfs · sqlite volume).
 - **Frontend:** **Astro** (static output) for the public site + **Hono** for the JSON API.
 - **AI (later):** **Voyage AI** embeddings (Anthropic has no embeddings endpoint) +
   vector search in SQLite (`sqlite-vec`); **Claude Opus 4.8** (`claude-opus-4-8`) for
