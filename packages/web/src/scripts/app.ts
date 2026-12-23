@@ -5,8 +5,11 @@
 
 import {
   browseView,
+  emptyState,
   favouritesView,
+  finishShow,
   historyView,
+  loadResumeCovers,
   loadSimilar,
   omnisearchView,
   programmeView,
@@ -25,7 +28,8 @@ import { initOffline, mountOffline } from "./offline-ui.ts";
 import { wireAudioProgress } from "./progress.ts";
 import { clearHistory } from "./history.ts";
 import { clearFavourites, toggleFavourite } from "./favourites.ts";
-import { applyPartMarquees, initPlayer, syncNowPlaying } from "./player.ts";
+import { setIcon } from "./icons.ts";
+import { closePlayer, initPlayer, syncNowPlaying } from "./player.ts";
 import { wireTranscript } from "./transcript.ts";
 import { initTheme } from "./theme.ts";
 import { initPwa } from "./pwa.ts";
@@ -68,12 +72,8 @@ async function resolve(): Promise<ViewResult> {
   const kat = path.match(/^\/kategorie\/(.+)$/);
   if (kat) return categoryGroupView(decodeSeg(kat[1]), params);
 
-  return { title: "Nenalezeno", html: `<section><h1>Stránka nenalezena</h1></section>` };
-}
-
-function syncSearchInput() {
-  const input = document.querySelector<HTMLInputElement>('.site-header .search input[name="q"]');
-  if (input) input.value = new URLSearchParams(location.search).get("q") ?? "";
+  const html = `<section>${emptyState("Stránka nenalezena", "Odkaz je možná starý nebo neúplný.", { href: "/", label: "Procházet pořady" }, "h1")}</section>`;
+  return { title: "Nenalezeno", html };
 }
 
 // Keep canonical + Open Graph URL/title aligned with the current SPA view, so a
@@ -88,41 +88,137 @@ function updateMeta(viewTitle: string): void {
   set('meta[name="twitter:title"]', "content", t);
 }
 
+/** Mark the links that stand for the current page (data-match lists their paths). */
+function markNav(): void {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  document.querySelectorAll<HTMLAnchorElement>("[data-match]").forEach((a) => {
+    const here = a.dataset.match!.split(" ").some((m) => m === path || (m !== "/" && path.startsWith(`${m}/`)));
+    if (here) a.setAttribute("aria-current", a.pathname === path ? "page" : "true");
+    else a.removeAttribute("aria-current");
+  });
+  document.querySelector(".site-header .search")!.classList.toggle("is-off", ["/omnisearch", "/search", "/transcripts"].includes(path));
+}
+
+/** The link that was followed is gone. Keyboards and screen readers go on from the same control
+ *  if the new view has it too (sorting, filters), or from the heading. */
+function moveFocus(control?: string): void {
+  const again = control && [...app.querySelectorAll<HTMLElement>("[data-stay]")].find((el) => el.textContent === control);
+  const target = again || app.querySelector("h1");
+  if (!target) return;
+  if (!again) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+}
+
+let shown = ""; // path of the view on screen
+const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+/** The cover of the show at `path` in the view on screen: on its own page or on its card. */
+function coverOf(path: string): HTMLElement | null {
+  if (shown === path) return app.querySelector(".show__cover");
+  const link = [...app.querySelectorAll<HTMLAnchorElement>(".show-card__link, .resume__text a")].find((a) => a.pathname === path);
+  return link?.closest(".show-card, .resume__item")?.querySelector<HTMLElement>(".cover") ?? null;
+}
+
+/** Replace the view: `paint` draws it, or returns false when a newer navigation has overtaken it.
+ *  Between a list and a show, the cover travels from one to the other in browsers with view
+ *  transitions; everywhere else this only paints. */
+async function swap(paint: () => boolean): Promise<void> {
+  const path = location.pathname;
+  const update = () => {
+    if (paint()) shown = path;
+  };
+  const show = [path, shown].find((p) => p.startsWith("/show/"));
+  const from = show ? coverOf(show) : null;
+  const box = from?.getBoundingClientRect();
+  const visible = box && box.bottom > 0 && box.top < innerHeight;
+  if (!show || !from || !visible || calm.matches || !("startViewTransition" in document)) {
+    return update();
+  }
+  let to: HTMLElement | null = null;
+  from.style.viewTransitionName = "cover";
+  const move = document.startViewTransition(() => {
+    update();
+    to = coverOf(show);
+    if (to) to.style.viewTransitionName = "cover";
+  });
+  move.ready.catch(() => {}); // skipped (another one started, the tab is hidden): only the motion is lost
+  void move.finished.finally(() => to?.style.removeProperty("view-transition-name"));
+  await move.updateCallbackDone;
+}
+
 let token = 0;
-async function render() {
+/** Draw the view for the current URL, scrolled to `y` (a place to come back to) or to the top.
+ *  `control` is the text of the sort or filter link that caused it. */
+async function render(y = 0, control?: string): Promise<void> {
   const mine = ++token;
   app.setAttribute("aria-busy", "true");
-  syncSearchInput();
+  closePlayer(false); // the phone's full screen would hide the new view
+  markNav();
   try {
     const view = await resolve();
     if (mine !== token) return; // a newer navigation superseded this one
     document.title = `${view.title} — rozhlas.org`;
     updateMeta(view.title); // keep canonical/og:url/title in step with the SPA view
-    app.innerHTML = view.html;
-    syncNowPlaying(); // re-mark the now-playing díl in the freshly rendered view
-    applyPartMarquees(); // scroll long díl titles right-to-left (like the player bar)
-    window.scrollTo(0, 0);
+    await swap(() => {
+      if (mine !== token) return false;
+      app.innerHTML = view.html;
+      syncNowPlaying(); // re-mark the now-playing díl in the freshly rendered view
+      window.scrollTo(0, y);
+      return true;
+    });
+    if (mine !== token) return;
+    if (mine > 1) moveFocus(control); // not on the first load, where nobody has moved yet
+    finishShow(); // tint the show page after its cover
+    loadResumeCovers();
     void loadSimilar(); // lazily fill "Podobné pořady" if this view has the mount
-    void mountOffline(); // lazily fill the detail page's "Uložit offline" control
+    void mountOffline(); // lazily fill the detail page's download control
     document.getElementById("auth-pw")?.focus(); // /auth: focus the password field
   } catch (err) {
     if (mine !== token) return;
-    app.innerHTML = `<section><h1>Chyba</h1><p class="notice">Nepodařilo se načíst data. Zkuste to prosím znovu.</p></section>`;
+    shown = "";
+    app.innerHTML = `<section>${emptyState("Nepodařilo se načíst data", "Zkontrolujte připojení a zkuste to znovu. Stažené pořady hrají i bez něj.", { href: location.pathname + location.search, label: "Zkusit znovu" }, "h1")}</section>`;
     console.error(err);
   } finally {
     if (mine === token) app.removeAttribute("aria-busy");
   }
 }
 
-function navigate(url: string) {
+function navigate(url: string, control?: string) {
   const target = new URL(url, location.href);
   if (target.origin !== location.origin) {
     location.href = url;
     return;
   }
-  history.pushState({}, "", target.pathname + target.search);
-  render();
+  keepScroll();
+  document.querySelector<HTMLFormElement>(".site-header .search")!.reset(); // the query moves on with the view
+  const next = target.pathname + target.search;
+  // The same address again (a tab tapped twice, a retry) refreshes the view, it isn't a new step back.
+  if (next === location.pathname + location.search) history.replaceState({}, "", next);
+  else history.pushState({}, "", next);
+  void render(control ? scrollY : 0, control);
 }
+
+// Views are drawn after a fetch, too late for the browser's own scroll restoration. So each
+// history entry keeps its position, and going back to a list ends where you left it.
+history.scrollRestoration = "manual";
+let scrollT: ReturnType<typeof setTimeout> | undefined;
+function keepScroll(): void {
+  clearTimeout(scrollT);
+  if (app.hasAttribute("aria-busy")) return; // on screen is still the view before this one
+  try {
+    history.replaceState({ ...history.state, y: Math.round(scrollY) }, "");
+  } catch {
+    /* Safari limits how often this may be called */
+  }
+}
+window.addEventListener(
+  "scroll",
+  () => {
+    clearTimeout(scrollT);
+    scrollT = setTimeout(keepScroll, 150);
+  },
+  { passive: true },
+);
 
 // Intercept internal link clicks.
 document.addEventListener("click", (e) => {
@@ -134,7 +230,8 @@ document.addEventListener("click", (e) => {
   const url = new URL(href, location.href);
   if (url.origin !== location.origin) return; // external (e.g. IPFS gateway) — let it through
   e.preventDefault();
-  navigate(url.pathname + url.search);
+  // Sorting or filtering changes the list under the control, so the page stays where it is.
+  navigate(url.pathname + url.search, a.hasAttribute("data-stay") ? a.textContent! : undefined);
 });
 
 // Intercept GET forms (header search + omnisearch) for SPA navigation.
@@ -172,7 +269,26 @@ document.addEventListener("submit", (e) => {
   navigate(action.pathname + (qs ? `?${qs}` : ""));
 });
 
-window.addEventListener("popstate", render);
+window.addEventListener("popstate", () => {
+  clearTimeout(scrollT); // its position belongs to the entry we've just left
+  void render((history.state as { y?: number } | null)?.y);
+});
+
+// The name filter waits behind an icon on a phone.
+document.addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>(".filter-toggle");
+  if (!btn) return;
+  const form = document.getElementById("filter")!;
+  const open = form.classList.toggle("is-open");
+  btn.setAttribute("aria-expanded", String(open));
+  if (open) form.querySelector("input")!.focus();
+});
+
+// A cover that can't be loaded gives way to the placeholder (error events don't bubble).
+document.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img instanceof HTMLImageElement && img.closest(".cover")) img.remove();
+}, true);
 
 // "Vymazat historii" on the /historie page (two-step confirm, then re-render).
 document.addEventListener("click", (e) => {
@@ -189,8 +305,7 @@ document.addEventListener("click", (e) => {
 });
 
 // Save/unsave a show ("Oblíbené"). The button carries the card fields on data-*, so
-// no fetch. On the detail page we flip the button in place (a re-render would restart
-// the marquee / lose scroll); on the Oblíbené page we re-render so the card drops out.
+// no fetch. The star flips in place; on the Oblíbené page the card drops out.
 document.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".fav-toggle");
   if (!btn) return;
@@ -210,15 +325,12 @@ document.addEventListener("click", (e) => {
     plays: Number(d.plays ?? "0"),
     displays: Number(d.displays ?? "0"),
   });
-  if (btn.classList.contains("show-card__fav")) {
-    // On the Oblíbené page un-saving drops the card → re-render (cheap, no fetch).
-    // On any other listing just flip the star in place (don't refetch / lose scroll).
-    if (location.pathname.replace(/\/+$/, "") === "/oblibene") void render();
-    else btn.setAttribute("aria-pressed", String(nowFav));
+  if (location.pathname.replace(/\/+$/, "") === "/oblibene") {
+    void render(scrollY); // no fetch, and the list stays where it was
     return;
   }
   btn.setAttribute("aria-pressed", String(nowFav));
-  btn.textContent = nowFav ? "★ V oblíbených" : "★ Do oblíbených";
+  setIcon(btn, nowFav ? "star-on" : "star");
   const t = nowFav ? "Odebrat z oblíbených" : "Přidat do oblíbených";
   btn.setAttribute("aria-label", t);
   btn.setAttribute("title", t);
@@ -227,24 +339,6 @@ document.addEventListener("click", (e) => {
 // (Play counting lives in player.ts now — it records once per track start using
 // the playing track's slug, which is reliable across the single shared <audio>.)
 
-// Mobile nav: it scrolls horizontally — show a chevron cue while there's more to
-// the right, hide it once scrolled to the end (or when it all fits).
-function initNav(): void {
-  const nav = document.getElementById("site-nav");
-  const wrap = nav?.parentElement;
-  if (!nav || !wrap) return;
-  const update = () => {
-    const overflow = nav.scrollWidth - nav.clientWidth;
-    wrap.classList.toggle("site-nav-wrap--scroll", overflow > 4);
-    wrap.classList.toggle("site-nav-wrap--end", nav.scrollLeft >= overflow - 4);
-  };
-  nav.addEventListener("scroll", update, { passive: true });
-  window.addEventListener("resize", update);
-  // Fonts load late and change widths; re-measure when they settle.
-  document.fonts?.ready.then(update).catch(() => {});
-  update();
-}
-initNav();
 // Theme switcher (System/Light/Dark) — pre-paint script in Base.astro already set the theme.
 initTheme();
 
@@ -256,8 +350,8 @@ initPlayer();
 wireTranscript();
 // PWA: register the app-shell service worker + opt-in install link.
 initPwa();
-// Offline downloads: detail-page "Uložit offline" control + Stažené removals.
-initOffline();
+// Offline downloads: the show page's "Stáhnout" control + Stažené removals.
+initOffline(() => void render(scrollY));
 // "Načíst další" on omnisearch — append the next page of results in place.
 wireOmniMore();
 
@@ -305,4 +399,4 @@ wireOmniMore();
   brand.addEventListener("contextmenu", (e) => e.preventDefault());
 })();
 
-render();
+void render((history.state as { y?: number } | null)?.y); // a reload stays in place too

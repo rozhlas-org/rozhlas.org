@@ -1,0 +1,52 @@
+# Design brief
+
+Read this before changing the web app's UI. Rules come from the
+[deslop](https://github.com/Masai2005/deslop) skill, applied to this product.
+
+**Product:** an archive and player for Czech Radio's spoken word: serialised readings, stories,
+radio plays, documentaries.
+**Users and context:** someone listening in bed or on the way somewhere, phone in one hand,
+often in the dark. Many visitors are locked out of playback and only browse.
+**Primary action:** play, or resume, the next díl. Second: find something to listen to.
+**Tone:** calm, clear, a bit of a radio about it.
+**Product's world:** the tuning scale of a radio: fine ticks and one needle.
+
+## Decisions
+
+- **Signature:** the tuning scale. In the player every tick is real time (a minute on a usual
+  díl) and the needle is the position. The logo, app icon, empty states and missing covers use
+  the same motif. Nothing else is decorated.
+- **Colour:** neutrals tinted toward the brand cyan, one accent. Magenta (`--action`) is for
+  playing and nothing else: the main play button, the needle, what is playing now. Other main
+  buttons (search, unlock) are dark. Cyan stays in the logo. Yellow marks search matches. Covers
+  bring the rest of the colour; a show's page and the open player take their tint from the cover.
+- **Type:** Radio Canada Big for titles, Radio Canada for everything else; both drawn for a
+  public broadcaster and complete in Czech. Sentence case. No mono, no capitals for style.
+- **Titles:** Czech Radio packs a sentence into a title. `splitTitle` sets the work large, the
+  author above it and the rest below; nothing is dropped.
+- **Covers** are square and never cropped. No boxes around cards: spacing groups them. Lists are
+  rows on a phone and covers from 640 px; search results are rows everywhere.
+- **A play button says what it will play:** the length, what is left of a started recording (with
+  the heard part filled in), or the díl you are on.
+- **Resuming** comes first on the home page ("Rozposlouchané"), without the show that is already
+  in the player.
+- **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
+- **Navigation:** on a phone four tabs within thumb reach, a compact player above them that opens
+  to full screen; on a wide screen a header and a one-row player.
+- **Motion** only explains: the cover travels between a list and a show, panels rise. None of it
+  with reduced motion.
+- **Technical details** (IPFS addresses, play counts) sit under one disclosure on the show's page.
+- **Sizes:** everything on a 4 px grid; radii 4 / 8 / 12 / 20 / full; touch targets 44 px.
+- **Both themes** are first-class; the dark one shows elevation with lighter surfaces.
+
+## Keep
+
+- A star on every card and show, a plus on every show and díl, the player always on screen, 15 s
+  skips. The queue closes only by its own buttons or the phone's back gesture.
+- First load: fonts are self-hosted and few, `Intl` formatters stay out of the lists (format.ts),
+  a button carries one icon.
+
+## Assumed, not asked
+
+Accessibility target WCAG 2.2 AA; Czech only; keep the existing brand colours; keep the features
+that were there. Two went: titles that scroll sideways and the programme link on cards.

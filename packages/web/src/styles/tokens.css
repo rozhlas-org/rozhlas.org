@@ -1,0 +1,154 @@
+/* Design tokens. Components use these names only, never a raw colour. The reasoning behind the
+   palette and type is in .deslop/brief.md. Contrast: text and muted are above 4.5:1 on every
+   surface below, action above 4.5:1 as text and as a fill. */
+
+/* Local stand-ins with the web fonts' proportions, so text doesn't reflow when they arrive. */
+@font-face {
+  font-family: "Radio Canada Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Roboto");
+  size-adjust: 102.7%;
+  ascent-override: 92%;
+  descent-override: 24.8%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Radio Canada Big Fallback";
+  src: local("Arial Bold"), local("Liberation Sans Bold"), local("Roboto Bold");
+  font-weight: 700;
+  size-adjust: 94.9%;
+  ascent-override: 104.9%;
+  descent-override: 32.1%;
+  line-gap-override: 0%;
+}
+
+:root {
+  color-scheme: light;
+
+  --font-ui: "Radio Canada Variable", "Radio Canada Fallback", system-ui, sans-serif;
+  --font-title: "Radio Canada Big Variable", "Radio Canada Big Fallback", "Radio Canada Variable", sans-serif;
+
+  /* surfaces */
+  --page: #fafdfe;
+  --raised: #ffffff; /* player, panels, menus */
+  --fill: #eaf1f6; /* fields, tonal buttons, skeletons */
+  --fill-hover: #dce6ec;
+  --selected: #daf3fe; /* played and picked rows */
+  --heard-fill: #bfe6f9; /* the part of a recording already heard */
+  --thumb: #ffffff; /* the picked segment on a --fill track */
+  --line: rgb(14 33 46 / 0.12);
+  /* text */
+  --text: #0e212e;
+  --muted: #4d616e;
+  --faint: #778995; /* icons and ticks only */
+  /* jobs */
+  --action: #cb006b;
+  --action-hover: #b0005c;
+  --on-action: #ffffff;
+  --focus: #007ab4;
+  --mark: #fce765;
+  --on-mark: #0e212e;
+  --danger: #b7191c;
+  /* the logo: cyan ticks and a magenta needle on a dark tile */
+  --brand: #00aeef;
+  --brand-needle: #ff3d94;
+  --brand-tile: #0e212e;
+  --clock: #0e212e; /* in both themes, see "the clock" in styles.css */
+  /* a show's tint: hue and strength come from its cover (tint.ts), lightness from the theme */
+  --tint-l: 94%;
+  --tint-max: 0.045;
+  --on-tint: #ffffff; /* buttons there */
+  --shadow: 0 1px 2px rgb(14 33 46 / 0.08), 0 12px 32px rgb(14 33 46 / 0.16);
+  --shadow-s: 0 1px 2px rgb(14 33 46 / 0.16);
+  --shadow-up: 0 -8px 24px rgb(14 33 46 / 0.08);
+
+  /* spacing, 4 px grid */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.25rem;
+  --s6: 1.5rem;
+  --s8: 2rem;
+  --s10: 2.5rem;
+  --s12: 3rem;
+  --s16: 4rem;
+
+  --r-xs: 4px;
+  --r-s: 8px;
+  --r-m: 12px;
+  --r-l: 20px;
+  --r-full: 999px;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --gutter: var(--s4);
+  --tabbar-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  --player-h: 4.25rem; /* player.ts corrects it if the text is larger */
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0a131a;
+  --raised: #131f28;
+  --fill: #1c2933;
+  --fill-hover: #293743;
+  --selected: #0e3243;
+  --heard-fill: #12495f;
+  --thumb: #34444f;
+  --line: rgb(233 239 243 / 0.14);
+  --text: #e9eff3;
+  --muted: #a0afb8;
+  --faint: #72838e;
+  --action: #f95f99;
+  --action-hover: #ff81ad;
+  --on-action: #1d070f;
+  --focus: #60ccfc;
+  --mark: #ebd14d;
+  --danger: #fb817a;
+  --brand-tile: #1c2933;
+  --tint-l: 25%;
+  --tint-max: 0.05;
+  --on-tint: rgb(255 255 255 / 0.1);
+  --shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+}
+/* the same values when no theme was picked and the system is dark */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0a131a;
+    --raised: #131f28;
+    --fill: #1c2933;
+    --fill-hover: #293743;
+    --selected: #0e3243;
+    --heard-fill: #12495f;
+    --thumb: #34444f;
+    --line: rgb(233 239 243 / 0.14);
+    --text: #e9eff3;
+    --muted: #a0afb8;
+    --faint: #72838e;
+    --action: #f95f99;
+    --action-hover: #ff81ad;
+    --on-action: #1d070f;
+    --focus: #60ccfc;
+    --mark: #ebd14d;
+    --danger: #fb817a;
+    --brand-tile: #1c2933;
+    --tint-l: 25%;
+    --tint-max: 0.05;
+    --on-tint: rgb(255 255 255 / 0.1);
+    --shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  }
+}
+
+@media (min-width: 640px) {
+  :root { --gutter: var(--s6); }
+}
+/* From here up: header navigation and a one-row player instead of tabs and a compact one.
+   `wide` in player.ts asks for the same 860px. */
+@media (min-width: 860px) {
+  :root {
+    --gutter: var(--s8);
+    --tabbar-h: 0px;
+    --player-h: 5.25rem;
+  }
+}

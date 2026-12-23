@@ -13,7 +13,7 @@ const mem: Record<string, string> = {};
   },
 };
 
-const { resumeStartIndex, showHasProgress } = await import("../src/scripts/progress.ts");
+const { lastPlayed, resumeStartIndex, showHasProgress } = await import("../src/scripts/progress.ts");
 
 const NS = "rozhlas:progress:v1";
 type Entry = { t: number; done: boolean; at?: number };
@@ -79,4 +79,13 @@ test("showHasProgress reflects any saved part", () => {
   expect(showHasProgress("s", parts(1, 2))).toBe(false);
   seed("s", { 2: { t: 5, done: false, at: 100 } });
   expect(showHasProgress("s", parts(1, 2))).toBe(true);
+});
+
+test("lastPlayed: the most recent part and how many are finished", () => {
+  expect(lastPlayed("s")).toBeUndefined();
+  seed("s", { 1: { t: 0, done: true, at: 100 }, 2: { t: 0, done: true, at: 200 }, 3: { t: 42, done: false, at: 300 } });
+  expect(lastPlayed("s")).toMatchObject({ idx: "3", t: 42, done: false, finished: 2 });
+  seed("s", { 1: { t: 42, done: false, at: 100 }, 2: { t: 0, done: true, at: 200 } }); // a changed store is read again
+  expect(lastPlayed("s")).toMatchObject({ idx: "2", done: true, finished: 1 });
+  expect(lastPlayed("other")).toBeUndefined();
 });

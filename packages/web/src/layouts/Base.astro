@@ -5,15 +5,12 @@
 // Social scrapers don't run JS, so the SEO/OG meta below is the static baseline
 // for every shared link (app.ts refreshes title/canonical/og:url client-side per
 // view; per-show OG cards would need pre-rendering — a future step).
-import "@fontsource-variable/saira/index.css";
-import "@fontsource/saira-condensed/600.css";
-import "@fontsource/saira-condensed/700.css";
-import "@fontsource/saira-condensed/800.css";
-import "@fontsource/saira-condensed/900.css";
-import "@fontsource/space-mono/400.css";
-import "@fontsource/space-mono/700.css";
+import "@fontsource-variable/radio-canada/index.css";
+import "@fontsource-variable/radio-canada-big/index.css";
 import "../styles/styles.css";
 import { API_BASE } from "../scripts/api.ts";
+import { ICON_PATHS } from "../icons-data.ts";
+import { icon } from "../scripts/icons.ts";
 
 interface Props {
   title?: string;
@@ -70,14 +67,15 @@ const jsonLd = {
 <html lang="cs">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="preconnect" href={API_BASE} crossorigin />
     <link rel="preconnect" href="https://ipfs.rozhlas.org" />
     <title>{fullTitle}</title>
     <meta name="description" content={desc} />
     <link rel="canonical" href={canonical} />
-    <meta name="theme-color" content="#ffffff" />
-    {/* Apply the saved theme + theme-color BEFORE paint to avoid a light flash. */}
+    <meta name="theme-color" content="#fafdfe" />
+    {/* Apply the saved theme + theme-color BEFORE paint to avoid a light flash, and say which
+        placeholder fits the page being opened. */}
     <script is:inline>
       (function () {
         try {
@@ -86,8 +84,10 @@ const jsonLd = {
           if (explicit) document.documentElement.dataset.theme = p;
           var dark = p === "dark" || (!explicit && matchMedia("(prefers-color-scheme: dark)").matches);
           var m = document.querySelector('meta[name="theme-color"]');
-          if (m) m.setAttribute("content", dark ? "#161616" : "#ffffff");
+          if (m) m.setAttribute("content", dark ? "#0a131a" : "#fafdfe");
         } catch (e) {}
+        if (/^\/show\//.test(location.pathname)) document.documentElement.dataset.boot = "show";
+        else if (location.pathname === "/" && !location.search) document.documentElement.dataset.boot = "home";
       })();
     </script>
     {/* Playback gate: hide all play UI before paint when the gate is on and this device
@@ -164,35 +164,86 @@ const jsonLd = {
 
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
   </head>
-  <body class="has-player">
+  {/* ontouchstart: without a touch handler iOS never applies :active, so taps would show nothing */}
+  <body ontouchstart="">
+    {/* Every icon once; icon() in scripts/icons.ts refers to them by name. */}
+    <svg hidden aria-hidden="true">
+      {Object.entries(ICON_PATHS).map(([name, d]) => <symbol id={`i-${name}`} viewBox="0 0 256 256"><path d={d} /></symbol>)}
+    </svg>
+
+    {/* data-match: the paths a link stands for, app.ts marks it as current on them. */}
     <header class="site-header">
-      <a class="site-header__brand" href="/">rozhlas<span class="accent">.org</span></a>
-      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Přepnout motiv" title="Motiv">◐</button>
-      <div class="site-nav-wrap">
-        <nav class="site-nav" id="site-nav">
-          <a href="/">Pořady</a>
-          <a href="/programmes">Kategorie</a>
-          <a href="/historie">Naposledy</a>
-          <a href="/oblibene">Oblíbené</a>
-          <a href="/stazene">Stažené</a>
-          <a href="/transcripts">V přepisech</a>
-        </nav>
-      </div>
+      <a class="site-header__brand" href="/">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect class="brand-mark__tile" width="32" height="32" />
+          <path class="brand-mark__ticks" d="M6 10v12M11 13v6M21 13v6M26 10v12" />
+          <path class="brand-mark__needle" d="M16 6v20" />
+        </svg>
+        rozhlas.org
+      </a>
+      <nav class="site-nav" aria-label="Hlavní navigace">
+        <a href="/" data-match="/ /show /vyber /co-k-poslechu">Pořady</a>
+        <a href="/programmes" data-match="/programmes /programme /kategorie">Kategorie</a>
+        <a href="/historie" data-match="/historie">Naposledy</a>
+        <a href="/oblibene" data-match="/oblibene">Oblíbené</a>
+        <a href="/stazene" data-match="/stazene">Stažené</a>
+      </nav>
+      <form class="search" action="/omnisearch" method="get" role="search">
+        <label class="field field--s">
+          <Fragment set:html={icon("search", "icon--s")} />
+          <input type="search" name="q" placeholder="Hledat pořad" aria-label="Hledat pořad" enterkeyhint="search" />
+        </label>
+      </form>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Přepnout motiv">
+        <svg class="icon" aria-hidden="true"><use href="#i-auto"></use></svg>
+      </button>
     </header>
+
     <main class="site-main" id="app" aria-busy="true">
-      <p class="notice">Načítám…</p>
-      <noscript>Tento web vyžaduje JavaScript pro zobrazení obsahu.</noscript>
+      {/* What the first load shows until the data is here (app.ts replaces it). */}
+      <p class="vh">Načítám…</p>
+      <div class="boot__home" aria-hidden="true">
+        <div class="skel skel--field narrow-only" />
+        <div class="skel skel--head" />
+        <div class="rail">
+          {Array.from({ length: 3 }, () => (
+            <div class="show-card">
+              <div class="show-card__art"><div class="cover skel" /></div>
+              <div class="show-card__text"><div class="skel skel--line" /><div class="skel skel--line skel--short" /></div>
+            </div>
+          ))}
+        </div>
+        <div class="skel skel--head" />
+      </div>
+      <div class="boot__list" aria-hidden="true">
+        <div class="show-grid">
+          {Array.from({ length: 12 }, () => (
+            <div class="show-card">
+              <div class="show-card__art"><div class="cover skel" /></div>
+              <div class="show-card__text"><div class="skel skel--line" /><div class="skel skel--line skel--short" /></div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div class="boot__show" aria-hidden="true">
+        <div class="show__hero">
+          <div class="show__cover"><div class="cover skel" /></div>
+          <div class="show__head"><div class="skel skel--title" /><div class="skel skel--line skel--short" /></div>
+        </div>
+      </div>
+      <noscript>Tento web potřebuje pro zobrazení obsahu JavaScript.</noscript>
     </main>
+
     <footer class="site-footer">
-      <p>Archiv pořadů Českého rozhlasu · audio přes IPFS · zaměřeno na četbu a čtení.</p>
-      <p class="site-footer__links">
-        <!-- Revealed by pwa.ts only when the browser offers installation. -->
-        <button id="install-app" class="site-footer__install" type="button" hidden>⤓ Instalovat aplikaci</button>
-      </p>
-      <!-- Deployed build: short SHA + deploy date; tap/click to reveal details. -->
+      <p>Archiv mluveného slova Českého rozhlasu se zaměřením na četbu. Audio se přehrává přes IPFS.</p>
+      {/* Revealed by pwa.ts only when the browser offers installation. */}
+      <button id="install-app" class="btn" type="button" hidden>
+        <Fragment set:html={icon("download", "icon--s")} />Instalovat aplikaci
+      </button>
+      {/* Deployed build: short SHA + deploy date; tap/click to reveal details. */}
       <details class="site-footer__build">
-        <summary>verze {buildLabel} · {buildDateShort}</summary>
-        <dl class="site-footer__build-detail">
+        <summary>Verze {buildLabel}, {buildDateShort}</summary>
+        <dl>
           <dt>Commit</dt>
           <dd>{commitUrl ? <a href={commitUrl} target="_blank" rel="noopener">{buildLabel}</a> : buildLabel}</dd>
           <dt>Nasazeno</dt>
@@ -201,63 +252,62 @@ const jsonLd = {
       </details>
     </footer>
 
-    <!-- Persistent player: lives in the shell (outside #app) so SPA navigation
-         never stops playback. Filled/controlled by scripts/player.ts. -->
-    <div id="player" class="player-bar" aria-label="Přehrávač">
-      <!-- Row 1: cover + (now-label + time on one line) / title. Time sits top-right,
-           above the title, without shifting it. Always on screen. -->
-      <div class="player-bar__row player-bar__row--meta">
-        <div id="player-art" class="player-bar__art player-bar__art--empty" aria-hidden="true"></div>
-        <div class="player-bar__meta">
-          <div class="player-bar__metahead">
-            <div id="player-now" class="player-bar__now">Přehrávač</div>
-            <div id="player-time" class="player-bar__time">0:00 / 0:00</div>
+    {/* Persistent player: lives in the shell (outside #app) so SPA navigation never stops
+        playback. Filled/controlled by scripts/player.ts; styles.css lays the same elements out
+        as a compact row or a full screen (phone) and as one bar (wide). */}
+    <section id="player" class="player" aria-label="Přehrávač">
+      <div class="player__bar">
+        <button id="player-close" class="icon-btn player__close" type="button" aria-label="Zmenšit přehrávač" set:html={icon("down")} />
+        <div class="player__art"><span id="player-art" class="cover"></span></div>
+        <div class="player__meta">
+          <a id="player-title" class="player__title">Nic nehraje</a>
+          <p id="player-now" class="player__now"></p>
+        </div>
+        <div class="player__seek">
+          <span id="player-pos" class="player__time">0:00</span>
+          <div id="player-scale" class="scale">
+            <svg class="scale__ticks" aria-hidden="true"></svg>
+            <svg class="scale__ticks scale__ticks--done" aria-hidden="true"></svg>
+            <span class="scale__needle"></span>
+            <input id="player-seek" type="range" min="0" max="1000" value="0" aria-label="Pozice v nahrávce" disabled />
           </div>
-          <a id="player-title" class="player-bar__title player-bar__title--idle">Nic nehraje</a>
+          <span id="player-labels" class="player__labels" aria-hidden="true"></span>
+          <span id="player-dur" class="player__time">0:00</span>
         </div>
-      </div>
-      <!-- Row 2: full-width scrubber, directly under the title (above the controls). -->
-      <div class="player-bar__row player-bar__row--seek">
-        <input id="player-seek" class="player-bar__seek" type="range" min="0" max="1000" value="0" aria-label="Pozice ve stopě" disabled />
-      </div>
-      <!-- Row 3: centered transport [prev −15 play +15 next], queue button at the right.
-           Disabled in static markup; player.ts enables once a track/queue is ready. -->
-      <div class="player-bar__row player-bar__row--controls">
-        <button
-          id="player-transcript-toggle"
-          class="player-bar__btn player-bar__transcript"
-          type="button"
-          aria-label="Přepis"
-          aria-expanded="false"
-          aria-controls="player-transcript"
-          disabled
-        >CC</button>
-        <div class="player-bar__transport">
-          <button id="player-prev" class="player-bar__btn player-bar__nav" type="button" aria-label="Předchozí" disabled>⏮</button>
-          <button id="player-back15" class="player-bar__btn player-bar__nav player-bar__skip" type="button" aria-label="Zpět o 15 sekund" title="Zpět o 15 s" disabled>
-            <svg class="player-bar__skipicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/><text x="12.5" y="15.5" text-anchor="middle" font-size="8" font-weight="700" stroke="none" fill="currentColor" font-family="monospace">15</text></svg>
-          </button>
-          <button id="player-toggle" class="player-bar__btn player-bar__toggle" type="button" aria-label="Přehrát" disabled>▶</button>
-          <button id="player-fwd15" class="player-bar__btn player-bar__nav player-bar__skip" type="button" aria-label="Vpřed o 15 sekund" title="Vpřed o 15 s" disabled>
-            <svg class="player-bar__skipicon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/><text x="11.5" y="15.5" text-anchor="middle" font-size="8" font-weight="700" stroke="none" fill="currentColor" font-family="monospace">15</text></svg>
-          </button>
-          <button id="player-next" class="player-bar__btn player-bar__nav" type="button" aria-label="Další" disabled>⏭</button>
+        {/* Disabled in static markup; player.ts enables them once a track or queue is ready. */}
+        <div class="player__transport">
+          <button id="player-prev" class="icon-btn" type="button" aria-label="Předchozí" disabled set:html={icon("prev")} />
+          <button id="player-back15" class="icon-btn player__skip" type="button" aria-label="Zpět o 15 sekund" title="Zpět o 15 s" disabled set:html={`${icon("back")}<span>15</span>`} />
+          <button id="player-toggle" class="icon-btn" type="button" aria-label="Přehrát" disabled set:html={icon("play")} />
+          <button id="player-fwd15" class="icon-btn player__skip" type="button" aria-label="Vpřed o 15 sekund" title="Vpřed o 15 s" disabled set:html={`${icon("forward")}<span>15</span>`} />
+          <button id="player-next" class="icon-btn" type="button" aria-label="Další" disabled set:html={icon("next")} />
         </div>
-        <button
-          id="player-queue-toggle"
-          class="player-bar__btn player-bar__queue"
-          type="button"
-          aria-label="Fronta"
-          aria-expanded="false"
-          aria-controls="player-queue"
-        >☰<span id="player-queue-badge" class="player-bar__badge" hidden>0</span></button>
+        <div class="player__extra">
+          <button id="player-transcript-toggle" class="btn btn--quiet" type="button" aria-expanded="false" aria-controls="player-transcript" disabled>
+            <Fragment set:html={icon("transcript")} />Přepis
+          </button>
+          <button id="player-queue-toggle" class="btn btn--quiet" type="button" aria-expanded="false" aria-controls="player-queue">
+            <Fragment set:html={icon("queue")} />Fronta<span id="player-queue-badge" class="badge" hidden>0</span>
+          </button>
+        </div>
+        {/* Phone only: the whole compact row opens the full screen. */}
+        <button id="player-open" class="player__open" type="button" aria-label="Otevřít přehrávač"></button>
       </div>
+      <p id="player-status" class="player__status" role="status"></p>
       <audio id="player-audio" preload="none"></audio>
-      <!-- Queue panel ("Fronta"), rendered by scripts/player.ts; lives in the shell so navigation can't destroy it. -->
-      <div id="player-queue" class="queue-panel" hidden role="region" aria-label="Fronta"></div>
-      <!-- Live transcript panel ("Přepis") — pops above the bar, follows playback. -->
-      <div id="player-transcript" class="transcript-pop" hidden role="region" aria-label="Přepis"></div>
-    </div>
+      {/* Queue ("Fronta") and live transcript ("Přepis"), rendered by player.ts and
+          player-transcript.ts; here so navigation can't destroy them. */}
+      <div id="player-queue" class="panel" hidden role="region" aria-label="Fronta"></div>
+      <div id="player-transcript" class="panel" hidden role="region" aria-label="Přepis"></div>
+    </section>
+
+    {/* Phone navigation; wide screens have it in the header. */}
+    <nav class="tabbar" aria-label="Hlavní navigace">
+      <a href="/" data-match="/ /show /vyber /co-k-poslechu"><Fragment set:html={icon("radio", "if-off") + icon("radio-on", "if-on")} />Pořady</a>
+      <a href="/programmes" data-match="/programmes /programme /kategorie"><Fragment set:html={icon("grid", "if-off") + icon("grid-on", "if-on")} />Kategorie</a>
+      <a href="/omnisearch" data-match="/omnisearch /search /transcripts"><Fragment set:html={icon("search", "if-off") + icon("search-on", "if-on")} />Hledat</a>
+      <a href="/historie" data-match="/historie /oblibene /stazene"><Fragment set:html={icon("books", "if-off") + icon("books-on", "if-on")} />Moje</a>
+    </nav>
 
     <script>
       import "../scripts/app.ts";

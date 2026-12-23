@@ -16,6 +16,7 @@ export interface PartProgress {
   t: number; // last position in seconds (0 once finished)
   done: boolean; // listened to the end
   at?: number; // epoch ms of the last save — picks the most-recently-played part (legacy entries: 0)
+  dur?: number; // the recording's length in seconds (absent in older entries)
 }
 
 type Store = Record<string, PartProgress>;
@@ -38,6 +39,36 @@ function writeAll(s: Store): void {
 
 export function getProgress(key: string): PartProgress | undefined {
   return readAll()[key];
+}
+
+export interface LastPlayed extends PartProgress {
+  idx: string; // the díl, or "single"
+  finished: number; // how many of the show's parts were heard to the end
+}
+let lastRaw = "";
+let lastBySlug = new Map<string, LastPlayed>();
+/** The part of a show that was played last. Lists ask once per card, so the store is parsed
+ *  only when it has changed. */
+export function lastPlayed(slug: string): LastPlayed | undefined {
+  let raw = "{}";
+  try {
+    raw = localStorage.getItem(NS) || "{}";
+  } catch {
+    /* storage blocked: nothing was saved either */
+  }
+  if (raw !== lastRaw) {
+    lastRaw = raw;
+    lastBySlug = new Map();
+    for (const [key, p] of Object.entries(readAll())) {
+      const cut = key.lastIndexOf("#");
+      const slug = key.slice(0, cut);
+      const seen = lastBySlug.get(slug);
+      const finished = (seen?.finished ?? 0) + (p.done ? 1 : 0);
+      if (!seen || (p.at ?? 0) > (seen.at ?? 0)) lastBySlug.set(slug, { ...p, idx: key.slice(cut + 1), finished });
+      else seen.finished = finished;
+    }
+  }
+  return lastBySlug.get(slug);
 }
 
 /** True if any of a show's parts has saved progress (drives the "Pokračovat" affordance). */
@@ -87,6 +118,11 @@ function tracked(t: EventTarget | null): t is HTMLAudioElement {
   return t instanceof HTMLAudioElement && t.dataset[PKEY] != null;
 }
 
+function savePlace(a: HTMLAudioElement, at: number): void {
+  const dur = Number.isFinite(a.duration) ? Math.round(a.duration) : undefined;
+  save(a.dataset[PKEY]!, { t: a.currentTime, done: false, at, dur });
+}
+
 function markDone(a: HTMLAudioElement): void {
   save(a.dataset[PKEY]!, { t: 0, done: true, at: Date.now() });
   const li = a.closest(".part");
@@ -134,7 +170,7 @@ export function wireAudioProgress(): void {
         markDone(a);
         return;
       }
-      if (a.currentTime > 1) save(a.dataset[PKEY]!, { t: a.currentTime, done: false, at: now });
+      if (a.currentTime > 1) savePlace(a, now);
     },
     true,
   );
@@ -147,7 +183,7 @@ export function wireAudioProgress(): void {
       if (!tracked(a)) return;
       if (getProgress(a.dataset[PKEY]!)?.done) return;
       const nearEnd = a.duration > 0 && a.currentTime >= a.duration - 1;
-      if (a.currentTime > 1 && !nearEnd) save(a.dataset[PKEY]!, { t: a.currentTime, done: false, at: Date.now() });
+      if (a.currentTime > 1 && !nearEnd) savePlace(a, Date.now());
     },
     true,
   );

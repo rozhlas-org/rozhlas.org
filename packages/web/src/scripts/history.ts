@@ -16,6 +16,8 @@ export interface HistoryEntry {
   showName: string | null;
   idx?: string | number; // listens: which díl
   partTitle?: string;
+  next?: string | number; // listens: the díl after it, when there is one
+  artworkUrl?: string | null; // absent in entries from before covers were kept
   at: number; // epoch ms
 }
 
@@ -53,8 +55,9 @@ function commit(items: HistoryEntry[], entry: HistoryEntry): void {
   write(items);
 }
 
-export function logView(show: { slug: string; title: string; showName: string | null }): void {
-  commit(read(), { type: "view", slug: show.slug, title: show.title, showName: show.showName, at: Date.now() });
+export function logView(show: { slug: string; title: string; showName: string | null; artworkUrl: string | null }): void {
+  const { slug, title, showName, artworkUrl } = show;
+  commit(read(), { type: "view", slug, title, showName, artworkUrl, at: Date.now() });
 }
 
 export function logListen(t: {
@@ -63,6 +66,8 @@ export function logListen(t: {
   showName: string | null;
   idx: string | number;
   partTitle: string;
+  next?: string | number;
+  artworkUrl: string | null;
 }): void {
   const items = read();
   // A listen supersedes a just-logged "view" of the same show (open-then-play).
@@ -74,6 +79,8 @@ export function logListen(t: {
     showName: t.showName,
     idx: t.idx,
     partTitle: t.partTitle,
+    next: t.next,
+    artworkUrl: t.artworkUrl,
     at: Date.now(),
   });
 }
