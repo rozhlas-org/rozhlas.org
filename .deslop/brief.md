@@ -81,7 +81,8 @@ anybody else. How it sounds was tried with Orca in Firefox and Chromium.
 ## Admin
 
 `packages/api/src/admin` wears the same design: it loads this site's `tokens.css` and `styles.css`
-and adds `assets/admin.css`. A change of the site's styles shows there after the API is rebuilt.
+and adds `assets/admin.css`; the theme button runs this site's `theme.ts`. A change of any of them
+shows there after the API is rebuilt, so look at the admin as well.
 
 - **The overview** answers one question first: is everything running? Problems are named with a
   link to where they are solved. The last 24 hours are drawn on the tuning scale, a tick per run.

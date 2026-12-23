@@ -113,3 +113,25 @@ test("a selection goes on the web only with a show in it", async () => {
   expect(page).toContain("Na &lt;večer&gt;");
   expect(page).toContain('title="Karel Čapek: Krakatit"');
 });
+
+test("the site's theme.ts leaves the icons of our theme button alone", async () => {
+  const button = (await (await get("/admin/selections")).text()).match(/<button id="theme-toggle"[^]*?<\/button>/)![0];
+  expect(button).toMatch(/<span title="[^"]+">.*if-auto.*if-light.*if-dark/s);
+  // the site has other icons, a button filled with them would be empty here
+  let hint = "";
+  const el = {
+    innerHTML: button,
+    querySelector: (sel: string) => (sel === "[title]" ? { setAttribute: (_: string, text: string) => (hint = text) } : null),
+    setAttribute() {},
+    addEventListener() {},
+  };
+  const root = { dataset: {}, removeAttribute() {} };
+  Object.assign(globalThis, { window: {}, document: { documentElement: root, querySelector: () => null, getElementById: () => el } });
+  try {
+    (await import("../../web/src/scripts/theme.ts")).initTheme();
+  } finally {
+    for (const name of ["window", "document"]) Reflect.deleteProperty(globalThis, name);
+  }
+  expect(el.innerHTML).toBe(button);
+  expect(hint).toBe("Motiv: podle systému");
+});

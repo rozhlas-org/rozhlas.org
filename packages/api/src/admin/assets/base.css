@@ -32,6 +32,6 @@
 :root { --player-h: 0px; } /* nothing plays here */
 
 /* The theme button shows the theme that's on (layout.tsx has all three icons in it). */
-:root:not([data-theme]) #theme-toggle > :not(.if-auto),
-:root[data-theme="light"] #theme-toggle > :not(.if-light),
-:root[data-theme="dark"] #theme-toggle > :not(.if-dark) { display: none; }
+:root:not([data-theme]) #theme-toggle svg:not(.if-auto),
+:root[data-theme="light"] #theme-toggle svg:not(.if-light),
+:root[data-theme="dark"] #theme-toggle svg:not(.if-dark) { display: none; }

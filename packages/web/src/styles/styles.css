@@ -157,7 +157,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 @media (min-width: 53.75em) {
   .site-header { gap: var(--s1); padding-top: var(--s4); padding-bottom: var(--s4); }
   .site-header__brand { margin-right: var(--s4); }
-  .site-nav { display: flex; }
+  .site-nav { display: flex; gap: var(--s1); } /* or the hovered item would run into the current one */
   .site-nav a {
     padding: var(--s2) var(--s3);
     border-radius: var(--r-s);
@@ -167,7 +167,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
     white-space: nowrap;
   }
   .site-nav [aria-current] { background: var(--fill); color: var(--text); }
-  .site-header .search { display: block; flex: 0 1 20rem; min-width: 8rem; margin-left: auto; }
+  .site-header .search { display: block; flex: 0 1 20rem; min-width: 7rem; margin-left: auto; }
   .site-header .search.is-off { visibility: hidden; } /* the search page has its own field */
   .site-main { padding-top: var(--s4); }
   .site-main > section + section { margin-top: var(--s12); }

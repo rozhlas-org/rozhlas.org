@@ -198,9 +198,7 @@ const jsonLd = {
           <input type="search" name="q" placeholder="Hledat pořad" aria-label="Hledat pořad" enterkeyhint="search" autocomplete="off" />
         </label>
       </form>
-      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Přepnout motiv">
-        <svg class="icon" aria-hidden="true"><use href="#i-auto"></use></svg>
-      </button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="Přepnout motiv" set:html={tip("Přepnout motiv", icon("auto"))} />
     </header>
 
     <main class="site-main" id="app" aria-busy="true">
