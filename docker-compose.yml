@@ -91,6 +91,19 @@ services:
       web:
         condition: service_healthy # web applies migrations before going healthy
 
+  # Keeps the whole SQLite file locked in RAM. The disks are spinning ones: once a deploy or
+  # IPFS traffic pushes the DB out of the page cache, a search's scattered reads take seconds.
+  db-cache:
+    build:
+      context: docker
+      dockerfile: db-cache.Dockerfile
+    restart: unless-stopped
+    init: true
+    volumes:
+      - ./data:/data:ro
+    ulimits:
+      memlock: -1
+
   # Local whisper for new audio that Groq's free tier doesn't cover (over half an hour long, or
   # over the daily quota). Its own container because whisper takes every core it is given —
   # inside `worker` it starved BullMQ's event loop. Here it is capped at half the CPU and yields

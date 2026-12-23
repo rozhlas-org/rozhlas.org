@@ -26,7 +26,7 @@ scripts/     # dev/smoke/verify scripts
 ## Run with Docker (full stack)
 ```bash
 cp .env.example .env        # fill in secrets; .env is gitignored
-docker compose up --build   # web · worker · transcriber · redis · ipfs(kubo)
+docker compose up --build   # web · worker · transcriber · db-cache · redis · ipfs(kubo)
 ```
 - API + health: http://localhost:3000/healthz
 - Job dashboard: http://localhost:3000/admin/jobs
