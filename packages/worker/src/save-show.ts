@@ -101,7 +101,7 @@ function save(tx: Tx, sourceKey: string, s: ScrapedShow): SaveShowResult {
 }
 
 /** Length, latest air date and searchable díl titles over every stored díl of a serial. */
-function serialTotals(tx: Tx, showId: number) {
+export function serialTotals(tx: Tx, showId: number) {
   const parts = tx
     .select({ title: showParts.title, durationSec: showParts.durationSec, publishedAt: showParts.publishedAt })
     .from(showParts)

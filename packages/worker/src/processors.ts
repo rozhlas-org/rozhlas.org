@@ -15,6 +15,7 @@ import { ipfs } from "@rozhlas/ipfs";
 import { getProvider, embedShows, embedTranscriptChunks } from "@rozhlas/embeddings";
 import * as repo from "./repo.ts";
 import { saveShow } from "./save-show.ts";
+import { dropDeadMedia } from "./dead-media.ts";
 import { groqRoom, groqRecordUsage, groqSetCooldown } from "./groq-rate.ts";
 import { held, hold, release } from "./holds.ts";
 import { storeTranscription } from "./store-transcription.ts";
@@ -77,8 +78,10 @@ async function discover(job: Job<JobData["discover"]>) {
 
   try {
     await job.updateProgress({ stage: "crawl", found: 0, fetched: 0 });
-    const scraped = await scraper.discover(ctx);
+    const crawled = await scraper.discover(ctx);
     clearTimeout(watchdog); // crawl finished (or returned partial on abort)
+    const { shows: scraped, dropped } = await dropDeadMedia(crawled, await repo.knownMediaUrls(), ctx.fetch);
+    if (dropped) log.info("skipped audio gone from the source", { sourceKey, dropped });
     let enqueued = 0;
     let mirrored = 0;
     for (const [i, s] of scraped.entries()) {

@@ -26,6 +26,12 @@ export async function getHubShows(sourceKey: string): Promise<HubShowRef[]> {
     .where(eq(hubShows.sourceKey, sourceKey));
 }
 
+/** Every audio URL we have a row for, pinned or not. */
+export async function knownMediaUrls(): Promise<Set<string>> {
+  const rows = await db.select({ url: audioFiles.manifestUrl }).from(audioFiles);
+  return new Set(rows.flatMap((r) => r.url ?? []));
+}
+
 /** Replace a source's cached hub show set (delete-all + bulk insert) in one transaction. */
 export async function saveHubShows(sourceKey: string, refs: HubShowRef[]): Promise<void> {
   const rows = refs.map((r) => ({ sourceKey, uuid: r.uuid, name: r.name }));
