@@ -1,5 +1,5 @@
 // Worker thread for the heavy, synchronous parts of search. bun:sqlite blocks its
-// thread: a brute-force scan of vec_chunks (~240k × 1024 floats) takes ~0.7 s, and a
+// thread: a vector search over ~250k transcript chunks takes tens of ms, and a
 // ranked FTS match on a cold page cache can take seconds — run on the API's main thread
 // either froze every other request (healthz included). Importing core here opens this
 // thread's own connection (WAL: readers don't block each other).

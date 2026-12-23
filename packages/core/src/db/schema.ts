@@ -2,6 +2,7 @@ import {
   sqliteTable,
   integer,
   text,
+  blob,
   uniqueIndex,
   index,
   primaryKey,
@@ -54,11 +55,13 @@ export const shows = sqliteTable(
   },
   (t) => ({
     sourceUnique: uniqueIndex("shows_source_unique").on(t.sourceKey, t.sourceId),
-    publishedAtIdx: index("shows_published_at_idx").on(t.publishedAt),
+    // Listing orders, readable straight off the index (rowid is the final tie-breaker).
+    newestIdx: index("shows_newest_idx").on(t.publishedAt, t.createdAt),
+    programmeNewestIdx: index("shows_programme_newest_idx").on(t.showName, t.publishedAt, t.createdAt), // + category-group IN/GROUP BY
+    playsNewestIdx: index("shows_plays_newest_idx").on(t.plays, t.publishedAt),
     sourceKeyIdx: index("shows_source_key_idx").on(t.sourceKey),
-    showNameIdx: index("shows_show_name_idx").on(t.showName), // category-group IN/GROUP BY filter
+    sourceIdIdx: index("shows_source_id_idx").on(t.sourceId), // cross-source mirror lookup on every scraped show
     createdAtIdx: index("shows_created_at_idx").on(t.createdAt),
-    playsIdx: index("shows_plays_idx").on(t.plays),
   }),
 );
 
@@ -152,7 +155,10 @@ export const artworks = sqliteTable(
     role: text("role"), // cover / thumb
     ...timestamps,
   },
-  (t) => ({ showIdx: index("artworks_show_idx").on(t.showId) }),
+  (t) => ({
+    showIdx: index("artworks_show_idx").on(t.showId),
+    sourceUrlIdx: index("artworks_source_url_idx").on(t.sourceUrl), // reuse a pinned cover by source image
+  }),
 );
 
 /**
@@ -203,7 +209,27 @@ export const scrapeRuns = sqliteTable("scrape_runs", {
   ...timestamps,
 });
 
-/** Bookkeeping for which shows are embedded + with which model (vectors live in vec_shows). */
+/**
+ * Embedding stores: the float32 vector, plus a companion `_code` table holding its 1-bit
+ * quantization (sign per dimension). Search scans the small codes, then reads only the
+ * shortlisted vectors — see db/vec.ts, which owns all reads and writes of these tables.
+ */
+const vectorColumns = { embedding: blob("embedding", { mode: "buffer" }).notNull() };
+const codeColumns = { code: blob("code", { mode: "buffer" }).notNull() };
+const showPk = () => integer("id").primaryKey().references(() => shows.id, { onDelete: "cascade" });
+const chunkPk = () => integer("id").primaryKey().references(() => transcriptChunks.id, { onDelete: "cascade" });
+
+/** Show metadata vectors (title + programme + description). */
+export const embShows = sqliteTable("emb_shows", { id: showPk(), ...vectorColumns });
+export const embShowsCode = sqliteTable("emb_shows_code", { id: showPk(), ...codeColumns });
+/** Per-show pooled transcript vectors (mean of the show's chunk vectors). */
+export const embShowTranscripts = sqliteTable("emb_show_transcripts", { id: showPk(), ...vectorColumns });
+export const embShowTranscriptsCode = sqliteTable("emb_show_transcripts_code", { id: showPk(), ...codeColumns });
+/** Transcript chunk vectors. */
+export const embChunks = sqliteTable("emb_chunks", { id: chunkPk(), ...vectorColumns });
+export const embChunksCode = sqliteTable("emb_chunks_code", { id: chunkPk(), ...codeColumns });
+
+/** Bookkeeping for which shows are embedded + with which model (vectors live in emb_shows). */
 export const showEmbeddings = sqliteTable("show_embeddings", {
   showId: integer("show_id")
     .primaryKey()
@@ -217,7 +243,7 @@ export const showEmbeddings = sqliteTable("show_embeddings", {
 });
 
 /** Bookkeeping for a show's pooled transcript vector (mean of its chunk vectors; lives in
- *  vec_show_transcripts). Derived from transcript_chunks → recomputed as parts get embedded. */
+ *  emb_show_transcripts). Derived from transcript_chunks → recomputed as parts get embedded. */
 export const showTranscriptEmbeddings = sqliteTable("show_transcript_embeddings", {
   showId: integer("show_id")
     .primaryKey()
@@ -255,7 +281,7 @@ export const transcripts = sqliteTable(
 /**
  * A timestamped slice of a transcript — the unit we embed (Voyage) and full-text
  * index (FTS5). A search hit deep-links to `startSec` in the player. `embedModel`
- * is null until embedded; non-null = embedded with that model (vectors live in vec_chunks).
+ * is null until embedded; non-null = embedded with that model (vectors live in emb_chunks).
  */
 export const transcriptChunks = sqliteTable(
   "transcript_chunks",

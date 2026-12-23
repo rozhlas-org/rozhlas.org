@@ -4,19 +4,15 @@ export { db, sqlite, schema, databaseFile, vecEnabled, type DB } from "./db/inde
 export { slugify, shortHash, showSlug, stripHtml, decodeEntities, cleanDescription } from "./util.ts";
 export { ensureSearchIndex, ensureTranscriptIndex, searchTerms, stemTerm, toFtsQuery } from "./db/search.ts";
 export {
-  ensureVecTable,
-  resetVecTable,
   upsertEmbedding,
   getEmbedding,
   knnShows,
+  clearEmbeddings,
   type KnnHit,
-  ensureChunkVecTable,
-  resetChunkVecTable,
   upsertChunkEmbedding,
   knnChunks,
+  clearChunkEmbeddings,
   type ChunkKnnHit,
-  ensureShowTranscriptVecTable,
-  resetShowTranscriptVecTable,
   getShowTranscriptEmbedding,
   knnShowsByTranscript,
   meanPool,

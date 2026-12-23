@@ -13,7 +13,7 @@ const queries = [
   "klasická česká literatura a četba",
 ];
 for (const q of queries) {
-  const r = await omnisearch(q, 5);
+  const r = await omnisearch(q, { limit: 5 });
   console.log(
     `\nQ: "${q}"\n  intent="${r.intent.searchText}" (provider=${r.intent.provider}) vec=${r.vectorHits} fts=${r.ftsHits}`,
   );

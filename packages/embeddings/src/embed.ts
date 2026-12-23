@@ -4,9 +4,9 @@ import {
   createLogger,
   db,
   schema,
+  sqlite,
   stripHtml,
-  ensureVecTable,
-  resetVecTable,
+  clearEmbeddings,
   upsertEmbedding,
   knnShows,
   type KnnHit,
@@ -33,7 +33,7 @@ function showText(s: { title: string; showName: string | null; description: stri
 /**
  * Embed shows into the vector store. Embeds only not-yet-embedded shows unless
  * `force`/`showIds` given. If the active model differs from what's stored, the
- * vec table is rebuilt and everything is re-embedded.
+ * store is cleared and everything is re-embedded.
  */
 export async function embedShows(
   provider: EmbeddingProvider,
@@ -47,12 +47,10 @@ export async function embedShows(
 
   let force = opts.force ?? false;
   if (modelChanged) {
-    log.warn("embedding model changed — rebuilding vec store", { to: provider.id });
-    resetVecTable(provider.dims);
+    log.warn("embedding model changed — re-embedding every show", { to: provider.id });
+    clearEmbeddings();
     await db.delete(showEmbeddings);
     force = true;
-  } else {
-    ensureVecTable(provider.dims);
   }
 
   let rows: { id: number; title: string; showName: string | null; description: string | null }[];
@@ -74,16 +72,20 @@ export async function embedShows(
   for (let i = 0; i < rows.length; i += BATCH) {
     const batch = rows.slice(i, i + BATCH);
     const vecs = await provider.embed(batch.map(showText), "document");
-    for (let j = 0; j < batch.length; j++) {
-      upsertEmbedding(batch[j]!.id, vecs[j]!);
-      await db
-        .insert(showEmbeddings)
-        .values({ showId: batch[j]!.id, model: provider.id, dims: provider.dims })
-        .onConflictDoUpdate({
-          target: showEmbeddings.showId,
-          set: { model: provider.id, dims: provider.dims, updatedAt: new Date() },
-        });
-    }
+    sqlite
+      .transaction(() => {
+        for (let j = 0; j < batch.length; j++) {
+          upsertEmbedding(batch[j]!.id, vecs[j]!);
+          db.insert(showEmbeddings)
+            .values({ showId: batch[j]!.id, model: provider.id, dims: provider.dims })
+            .onConflictDoUpdate({
+              target: showEmbeddings.showId,
+              set: { model: provider.id, dims: provider.dims, updatedAt: new Date() },
+            })
+            .run();
+        }
+      })
+      .immediate();
     done += batch.length;
     log.info("embedded batch", { done, total: rows.length });
   }
