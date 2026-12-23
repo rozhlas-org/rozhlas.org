@@ -9,7 +9,6 @@ import {
   favouritesView,
   finishShow,
   historyView,
-  loadResumeCovers,
   loadSimilar,
   omnisearchView,
   programmeView,
@@ -30,6 +29,9 @@ import { clearHistory } from "./history.ts";
 import { clearFavourites, toggleFavourite } from "./favourites.ts";
 import { setIcon } from "./icons.ts";
 import { closePlayer, initPlayer, syncNowPlaying } from "./player.ts";
+import { followPlayer, loadResumeCovers, wireResume } from "./resume.ts";
+import { clearSearches, wireSearches } from "./searches.ts";
+import { calm } from "./motion.ts";
 import { wireTranscript } from "./transcript.ts";
 import { initTheme } from "./theme.ts";
 import { initPwa } from "./pwa.ts";
@@ -110,7 +112,6 @@ function moveFocus(control?: string): void {
 }
 
 let shown = ""; // path of the view on screen
-const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 /** The cover of the show at `path` in the view on screen: on its own page or on its card. */
 function coverOf(path: string): HTMLElement | null {
@@ -290,12 +291,13 @@ document.addEventListener("error", (e) => {
   if (img instanceof HTMLImageElement && img.closest(".cover")) img.remove();
 }, true);
 
-// "Vymazat historii" on the /historie page (two-step confirm, then re-render).
+// "Vymazat" of the history, the favourites and the past searches (two-step confirm, then re-render).
 document.addEventListener("click", (e) => {
-  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".history-clear, .fav-clear");
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".history-clear, .fav-clear, .search-clear");
   if (!btn) return;
   if (btn.dataset.confirm === "1") {
     if (btn.classList.contains("fav-clear")) clearFavourites();
+    else if (btn.classList.contains("search-clear")) clearSearches();
     else clearHistory();
     void render();
   } else {
@@ -345,7 +347,10 @@ initTheme();
 // Persist/restore per-díl playback progress (capture-phase, covers re-rendered audio).
 wireAudioProgress();
 // Persistent bottom player (lives in the shell, survives navigation).
-initPlayer();
+initPlayer(followPlayer);
+// "Rozposlouchané": swiping a row away. Search fields: past searches while typing.
+wireResume();
+wireSearches();
 // Lazy "Přepis" disclosure on show detail pages.
 wireTranscript();
 // PWA: register the app-shell service worker + opt-in install link.

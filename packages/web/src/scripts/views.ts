@@ -3,7 +3,7 @@
 
 import { api, type CategoryGroup, type ListResult, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
 import {
-  attr, countOf, countParts, countShows, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
+  attr, countOf, countParts, countShows, dots, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
   formatLength, formatTime, ownPartTitle, splitTitle, stripHtml,
 } from "./format.ts";
 import { icon } from "./icons.ts";
@@ -11,7 +11,8 @@ import { getProgress, lastPlayed, resumeStartIndex, showHasProgress } from "./pr
 import { getHistory, logView, type HistoryEntry } from "./history.ts";
 import { getFavourites, isFavourite, refreshFavourite, type FavItem } from "./favourites.ts";
 import { getSavedShow, savedToDetail, listSavedShows, fmtBytes, type SavedShow } from "./offline.ts";
-import { currentSlug } from "./player.ts";
+import { resumeSection } from "./resume.ts";
+import { rememberSearch, searchedBefore } from "./searches.ts";
 import { shareRow } from "./transcript.ts";
 import { tint } from "./tint.ts";
 import { locked, isAuthed, clearAuthed } from "./auth.ts";
@@ -33,11 +34,6 @@ function cover(url: string | null | undefined, cls = "", load: Load = "lazy"): s
   const how = { first: ` fetchpriority="high"`, now: "", lazy: ` loading="lazy"` }[load];
   const img = url ? `<img src="${attr(url)}" alt="" width="400" height="400" decoding="async"${how} />` : "";
   return `<span class="cover${cls ? ` ${cls}` : ""}">${img}</span>`;
-}
-
-/** "a · b · c" from the parts that exist; the dot stays with the word before it. */
-function dots(parts: (string | null | undefined | false)[]): string {
-  return parts.filter(Boolean).map((p) => esc(p)).join("\u00a0· ");
 }
 
 /** The tuning scale with the needle between stations: nothing on air here. */
@@ -306,42 +302,6 @@ export async function browseView(params: URLSearchParams): Promise<ViewResult> {
   };
 }
 
-/** "Rozposlouchané": recordings started and not finished, and serials with another díl to go,
- *  most recent first. The one loaded in the player is left out, it's already at hand there. */
-function resumeSection(): string {
-  if (locked()) return "";
-  const seen = new Set([currentSlug()]);
-  const rows: string[] = [];
-  for (const e of getHistory()) {
-    if (rows.length === 6) break;
-    if (e.type !== "listen" || seen.has(e.slug)) continue;
-    seen.add(e.slug);
-    const last = lastPlayed(e.slug);
-    if (!last) continue;
-    const next = last.done && String(e.idx) === last.idx ? e.next : undefined;
-    // half a minute into a single recording may be just a taste; into a later díl it isn't
-    if (last.done ? next == null : last.t < 30 && !last.finished) continue;
-    const t = splitTitle(e.title);
-    const left = last.dur ? `zbývá ${formatLength(last.dur - last.t)}` : `poslechnuto ${formatLength(last.t)}`;
-    const place = next != null ? `${next}. díl` : dots([last.idx !== "single" && `${last.idx}. díl`, left]);
-    rows.push(
-      `<div class="resume__item"><span class="cover" data-cover="${attr(e.slug)}">${e.artworkUrl ? `<img src="${attr(e.artworkUrl)}" alt="" />` : ""}</span>` +
-        `<div class="resume__text"><a href="/show/${encodeURIComponent(e.slug)}" title="${attr(e.title)}">${esc(t.name)}</a><span>${place}</span></div>` +
-        `<button class="icon-btn show-card__badge" type="button" data-slug="${attr(e.slug)}"${next != null ? ` data-idx="${attr(String(next))}"` : ""} aria-label="${attr(`Pokračovat: ${t.name}`)}">${icon("play")}</button></div>`,
-    );
-  }
-  if (!rows.length) return "";
-  return `<section class="resume-section" aria-label="Rozposlouchané"><div class="head"><h2>Rozposlouchané</h2></div><div class="resume">${rows.join("")}</div></section>`;
-}
-
-/** History from before covers were stored has none; look those few up after the page is drawn. */
-export function loadResumeCovers(): void {
-  document.querySelectorAll<HTMLElement>(".cover[data-cover]:empty").forEach(async (el) => {
-    const show = await api.show(el.dataset.cover!).catch(() => null);
-    if (show?.artworkUrl) el.innerHTML = `<img src="${attr(show.artworkUrl)}" alt="" />`;
-  });
-}
-
 /** "Co k poslechu" home section — newest editorial picks. Hidden when there are none. */
 function recommendationsSection(items: RecommendationItem[], total: number): string {
   if (!items.length) return "";
@@ -598,12 +558,12 @@ function searchHead(q: string, mode: "shows" | "transcripts"): string {
           { label: "V přepisech", href: `/transcripts${qs}`, active: mode === "transcripts" },
         ])) +
     field +
-    (q ? "" : suggestions(mode)) +
+    (q ? "" : searchedBefore(mode === "shows" ? "/omnisearch" : "/transcripts") || suggestions(mode)) +
     `</section>`
   );
 }
 
-/** Examples that show what a query can look like. */
+/** Examples that show what a query can look like, until there are searches of one's own. */
 function suggestions(mode: "shows" | "transcripts"): string {
   const [path, items] =
     mode === "shows"
@@ -615,6 +575,7 @@ function suggestions(mode: "shows" | "transcripts"): string {
 export async function omnisearchView(params: URLSearchParams): Promise<ViewResult> {
   const q = (params.get("q") ?? "").trim();
   const result = q ? await api.omnisearch(q) : null;
+  if (result?.items.length) rememberSearch(q);
   let results = "";
   if (result?.items.length) {
     results =
@@ -689,6 +650,7 @@ export async function transcriptSearchView(params: URLSearchParams): Promise<Vie
   }
   const q = (params.get("q") ?? "").trim();
   const result = q ? await api.transcriptSearch(q) : null;
+  if (result?.items.length) rememberSearch(q);
   const body = !result
     ? `<section><p class="lead">Prohledá, co v pořadech opravdu zaznělo. Klepnutím na úryvek se přehraje přesně to místo.</p></section>`
     : result.items.length

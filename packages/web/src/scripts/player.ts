@@ -13,7 +13,8 @@ import { attr, countParts, esc, formatDuration, ownPartTitle, splitTitle } from 
 import { icon, setIcon } from "./icons.ts";
 import { tint } from "./tint.ts";
 import { fitScale } from "./scale.ts";
-import { getProgress, resumeStartIndex } from "./progress.ts";
+import { getProgress, keepPlace, resumeStartIndex } from "./progress.ts";
+import { notice } from "./notice.ts";
 import { getSavedShow, playUrl, savedCids, savedToDetail } from "./offline.ts";
 import {
   initPlayerTranscript,
@@ -44,6 +45,7 @@ interface Track {
   title: string;
   streamUrl: string;
   durationSec: number | null;
+  next?: string | number; // the díl after it, known also when it plays on its own from the queue
 }
 interface Queue {
   slug: string;
@@ -102,11 +104,12 @@ function buildParts(show: Awaited<ReturnType<typeof api.show>>, saved: Set<strin
   if (show.parts.length) {
     return show.parts
       .filter((p) => p.audio?.streamable && p.audio.streamUrl)
-      .map((p) => ({
+      .map((p, i, all) => ({
         idx: p.idx,
         title: p.title ?? `${p.idx}. díl`,
         streamUrl: playUrl(p.audio!.streamUrl!, saved),
         durationSec: p.durationSec ?? p.audio!.durationSec ?? null,
+        next: all[i + 1]?.idx,
       }));
   }
   const a = show.audio.find((x) => x.streamable && x.streamUrl);
@@ -147,6 +150,8 @@ let queuePanel: HTMLElement;
 let seeking = false;
 let shownSec = -1; // the second the clock shows, so it's written once a second, not on every tick
 let listenLogged = false; // Historie: whether the current track's listen is recorded
+let shownSlug = ""; // the show the bar shows, to tell another one from another díl
+let onShow = (): void => {};
 
 /** From here up the player is one bar; below it a compact row that opens to the full screen.
  *  The same width as in tokens.css. */
@@ -371,7 +376,7 @@ export async function playFromSlug(
   const [show, saved] = await Promise.all([resolveShow(slug), savedCids()]);
   const parts = show ? buildParts(show, saved) : [];
   if (!show || !parts.length) {
-    announce(show ? "Tohle zatím přehrát nejde." : "Přehrát se nepovedlo. Zkontrolujte připojení.", true);
+    notice(show ? "Tohle zatím přehrát nejde." : "Přehrát se nepovedlo. Zkontrolujte připojení.", { show: true });
     return false;
   }
 
@@ -518,6 +523,7 @@ function load(autoplay: boolean): void {
   listenLogged = false; // Historie: log this díl only after it actually plays ~6s
   cancelRecovery(); // the previous díl's pending recovery must not touch this one
   resetRecover(); // new track → fresh stall-recovery budget
+  keepPlace(audio); // in the recording this one replaces
   audio.dataset.pkey = pkey(q.slug, t.idx); // progress.ts keys off this
   // The shell's <audio> is preload="none". Auto-advance can fire while the PWA is
   // backgrounded on mobile, where a lazy element won't fetch until foregrounded → the
@@ -555,6 +561,10 @@ function load(autoplay: boolean): void {
   fwd15.disabled = false;
   nextBtn.disabled = q.index >= q.parts.length - 1 && getQueue().length === 0; // true dead-end only
   rememberNow(); // survive a reload
+  if (q.slug !== shownSlug) {
+    shownSlug = q.slug;
+    onShow();
+  }
   const dur = t.durationSec ?? 0;
   showLength(dur);
   if (autoplay) {
@@ -730,23 +740,12 @@ function flashAdd(btn: HTMLButtonElement, text: string): void {
   }
   btn.classList.add("is-added");
   setIcon(btn, "check");
-  announce(text);
+  notice(text);
   setTimeout(() => {
     btn.classList.remove("is-added");
     setIcon(btn, "plus");
     if (label) label.textContent = label.dataset.idle!;
   }, 1300);
-}
-
-let announceT: ReturnType<typeof setTimeout> | undefined;
-/** Say it to a screen reader. Something that went wrong also shows above the player, a button
- *  that silently does nothing would be worse. */
-function announce(text: string, failed = false): void {
-  const el = document.getElementById("player-status")!;
-  el.textContent = text;
-  el.classList.toggle("is-failed", failed);
-  clearTimeout(announceT);
-  if (failed) announceT = setTimeout(() => el.classList.remove("is-failed"), 5000);
 }
 
 /** The bar is always visible; just make sure play can start a freshly-added queue. */
@@ -767,7 +766,7 @@ async function addAllToQueue(btn: HTMLButtonElement, slug: string): Promise<void
     const show = await resolveShow(slug);
     const parts = show ? buildQueueParts(show) : [];
     if (!parts.length) {
-      announce("Přidat do fronty se nepovedlo. Zkontrolujte připojení.", true);
+      notice("Přidat do fronty se nepovedlo. Zkontrolujte připojení.", { show: true });
       return;
     }
     const added = enqueueParts(
@@ -784,8 +783,10 @@ async function addAllToQueue(btn: HTMLButtonElement, slug: string): Promise<void
   }
 }
 
-/** Wire the shell player once at startup. */
-export function initPlayer(): void {
+/** Wire the shell player once at startup. `showChanged` is called whenever another show gets
+ *  into the player. */
+export function initPlayer(showChanged: () => void): void {
+  onShow = showChanged;
   bar = document.getElementById("player")!;
   audio = document.getElementById("player-audio") as HTMLAudioElement;
   toggleBtn = document.getElementById("player-toggle") as HTMLButtonElement;
@@ -1076,7 +1077,7 @@ export function initPlayer(): void {
     if (q && !listenLogged && audio.currentTime > 6) {
       listenLogged = true;
       const t = q.parts[q.index]!;
-      logListen({ slug: q.slug, title: q.showTitle, showName: q.programme, idx: t.idx, partTitle: t.title, next: q.parts[q.index + 1]?.idx, artworkUrl: q.artwork });
+      logListen({ slug: q.slug, title: q.showTitle, showName: q.programme, idx: t.idx, partTitle: t.title, next: t.next, artworkUrl: q.artwork });
     }
   });
   // The catalogue's length can be a few seconds off; the file itself knows.
