@@ -107,29 +107,8 @@ export function removePart(slug: string, idx: string | number): void {
   if (next.length !== items.length) write(next);
 }
 
-/**
- * "Play this díl now": remove ONLY the clicked díl (it becomes now-playing) and keep
- * every other queued díl in place. Returns the clicked díl, or undefined if missing.
- */
-export function takePart(slug: string, idx: string | number): QueueItem | undefined {
-  const items = read();
-  const k = items.findIndex((i) => i.slug === slug && String(i.idx) === String(idx));
-  if (k < 0) return undefined;
-  const [item] = items.splice(k, 1);
-  write(items);
-  return item;
-}
-
 export function clearQueue(): void {
   write([]);
-}
-
-/** Remove and return the head díl (the next to play), or undefined if empty. */
-export function shiftNext(): QueueItem | undefined {
-  const items = read();
-  const head = items.shift();
-  if (head) write(items);
-  return head;
 }
 
 /** Subscribe to queue changes (badge + panel re-render). */

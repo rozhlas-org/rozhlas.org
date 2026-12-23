@@ -1,6 +1,8 @@
 // Typed client for the rozhlas.org JSON API. Mirrors the shapes returned by
 // packages/api (queries.ts / omnisearch.ts). All calls are client-side.
 
+import { online, within } from "./connection.ts";
+
 export const API_BASE = (import.meta.env.PUBLIC_API_BASE ?? "https://api.rozhlas.org").replace(/\/$/, "");
 
 export type SortKey = "added" | "plays" | "alpha";
@@ -161,6 +163,19 @@ declare global {
   }
 }
 
+/** The API says there is no such thing. Any other error means that it can't be reached. */
+export class NotFound extends Error {}
+/** For catch(): what doesn't exist is null, a failure stays a failure. */
+export function orNull(err: unknown): null {
+  if (err instanceof NotFound) return null;
+  throw err;
+}
+
+// A weak signal can keep a request waiting for minutes, and the page with it. Without any, only what
+// the browser remembers can come, and that comes at once.
+const answerMs = (): number => (online() ? 12_000 : 2000);
+const BODY_MS = 30_000;
+
 async function getJSON<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T> {
   const url = new URL(API_BASE + path);
   if (params) {
@@ -170,9 +185,10 @@ async function getJSON<T>(path: string, params?: Record<string, string | number 
   }
   const early = window.earlyFetches?.[url.href];
   delete window.earlyFetches?.[url.href]; // a response body can be read only once
-  const res = await (early ?? fetch(url));
+  const res = await within(answerMs(), early ?? fetch(url));
+  if (res.status === 404) throw new NotFound(path);
   if (!res.ok) throw new Error(`API ${res.status} for ${path}`);
-  return (await res.json()) as T;
+  return within(BODY_MS, res.json() as Promise<T>);
 }
 
 /** Fire-and-forget stat beacon (POST). Never throws — analytics must not break UX. */

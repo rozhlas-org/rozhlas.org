@@ -36,6 +36,14 @@ often in the dark. Many visitors are locked out of playback and only browse.
   place of the examples. They stay in the browser and can be removed one by one or all at once.
 - **Messages** show in one line above the player (`notice`): a failure, or something to take back.
   What the eye can see anyway is only said to a screen reader (`announce`).
+- **Without a signal** the app opens and plays what is downloaded; there is no "offline mode" to
+  turn on. A page that can't be loaded gives way to the list of what does play. What isn't on the
+  device says so ("Není stažený") where its play button would be. Back online, the page draws
+  itself again and nothing has to be pressed.
+- **A recording that stops coming** goes on by itself from the same place. Until then the player
+  says "Čekám na připojení" and its button still pauses. After five minutes it gives up and says so.
+- **A download** goes on by itself after an outage. When the app is closed, the díly that have come
+  stay and the rest can be fetched later. It can be called off, and a removal taken back.
 - **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
 - **Navigation:** on a phone four tabs within thumb reach, a compact player above them that opens
   to full screen; on a wide screen a header and a one-row player.

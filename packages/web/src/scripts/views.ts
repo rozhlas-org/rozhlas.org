@@ -1,7 +1,7 @@
 // View renderers. Each exported view is async: it fetches from the API and returns an HTML
 // string (plus the document <title>). The router in app.ts swaps the result into #app.
 
-import { api, type CategoryGroup, type ListResult, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
+import { api, orNull, type CategoryGroup, type ListResult, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
 import {
   attr, countOf, countParts, countShows, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
   formatLength, formatTime, ownPartTitle, splitTitle, stripHtml, titleHtml,
@@ -10,7 +10,7 @@ import { icon, tip } from "./icons.ts";
 import { getProgress, lastPlayed, resumeStartIndex, showHasProgress } from "./progress.ts";
 import { getHistory, logView, type HistoryEntry } from "./history.ts";
 import { getFavourites, isFavourite, refreshFavourite, type FavItem } from "./favourites.ts";
-import { getSavedShow, savedToDetail, listSavedShows, fmtBytes, type SavedShow } from "./offline.ts";
+import { canPlay, findShow, local, showParts } from "./offline.ts";
 import { resumeSection } from "./resume.ts";
 import { rememberSearch, searchedBefore } from "./searches.ts";
 import { shareRow } from "./transcript.ts";
@@ -25,6 +25,8 @@ export interface ViewResult {
   html: string;
   /** What sorting or a filter led to, said while the focus stays on the control. */
   say?: string;
+  /** The show whose page it is. */
+  show?: ShowDetail;
 }
 
 const DAY = 86_400_000;
@@ -35,9 +37,9 @@ const DAY = 86_400_000;
 type Load = "first" | "now" | "lazy";
 
 /** Square cover. An empty one draws its own placeholder in CSS. */
-function cover(url: string | null | undefined, cls = "", load: Load = "lazy"): string {
+export function cover(url: string | null | undefined, cls = "", load: Load = "lazy"): string {
   const how = { first: ` fetchpriority="high"`, now: "", lazy: ` loading="lazy"` }[load];
-  const img = url ? `<img src="${attr(url)}" alt="" width="400" height="400" decoding="async"${how} />` : "";
+  const img = url ? `<img src="${attr(local(url))}" alt="" width="400" height="400" decoding="async"${how} />` : "";
   return `<span class="cover${cls ? ` ${cls}` : ""}">${img}</span>`;
 }
 
@@ -56,7 +58,7 @@ export function emptyState(title: string, text: string, action?: { href: string;
   );
 }
 
-const TO_SHOWS = { href: "/", label: "Procházet pořady" };
+export const TO_SHOWS = { href: "/", label: "Procházet pořady" };
 
 function notFound(title: string, action = TO_SHOWS): ViewResult {
   return { title: "Nenalezeno", html: `<section>${emptyState(title, "Odkaz je možná starý nebo neúplný.", action, "h1")}</section>` };
@@ -126,7 +128,7 @@ function favBtn(f: FavCardData, opts: { cls: string; label?: string; name?: stri
 }
 
 /** The link that covers a whole card. */
-function showLink(s: { slug: string; title: string }): string {
+export function showLink(s: { slug: string; title: string }): string {
   return `<a class="show-card__link" href="/show/${encodeURIComponent(s.slug)}">${titleHtml(s.title)}</a>`;
 }
 
@@ -139,6 +141,35 @@ function txHit(s: { slug: string; title: string }, h: { startSec: number; partId
   return (
     `<button type="button" data-slug="${attr(s.slug)}" data-part="${h.partIdx ?? "single"}" data-seek="${h.startSec}" aria-label="${attr(what)}">${icon("play", "icon--s")}${at}</button>` +
     `<p class="tx-hit__text">${dil && `<span class="tx-hit__dil">${dil} </span>`}${excerpt(snippet)}</p>`
+  );
+}
+
+/** The button that plays a show from a list, or "" when it can't be played. It says what it will
+ *  really play: the whole thing, the díl you're on, the one after it, or the rest of a started
+ *  recording, with the part already heard filled in. `n`: how many recordings there are to play;
+ *  `among`: which ones, when it needn't be all of them. */
+export function playPill(s: Pick<ShowListItem, "slug" | "title" | "durationSec" | "partIdx">, n: number, among?: string[]): string {
+  if (!n || locked()) return "";
+  const isPart = s.partIdx != null;
+  const played = isPart ? undefined : lastPlayed(s.slug);
+  const last = played && among && !among.includes(played.idx) ? undefined : played;
+  const unfinished = last && !last.done && last.t > 1;
+  const started = unfinished || (last && last.finished < n);
+  const left = unfinished && n === 1 && s.durationSec ? s.durationSec - last.t : 0;
+  const label =
+    started && n > 1
+      ? unfinished ? `${last!.idx}. díl` : "Další díl"
+      : formatLength(left > 60 ? left : s.durationSec) || "Přehrát";
+  const heard = left > 60 ? ` style="--heard:${Math.round((last!.t / s.durationSec!) * 100)}%"` : "";
+  // the name says it all and contains what is written on the button
+  const what = [
+    `${started ? "Pokračovat" : "Přehrát"}: ${splitTitle(s.title).name}`,
+    isPart && `${s.partIdx}. díl`,
+    heard ? `zbývá ${label}` : label !== "Přehrát" && label.toLowerCase(),
+  ].filter(Boolean).join(", ");
+  return (
+    `<button class="pill show-card__badge" type="button" data-slug="${attr(s.slug)}"${isPart ? ` data-idx="${attr(String(s.partIdx))}"` : ""}${heard}` +
+    ` aria-label="${attr(what)}">${icon("play")}<span>${esc(label)}</span></button>`
   );
 }
 
@@ -173,30 +204,7 @@ function showCard(s: ShowListItem, opts: CardOpts = {}): string {
   ]);
 
   const length = formatLength(s.durationSec);
-  // What the button will really play: the whole thing, the díl you're on, the one after it, or
-  // the rest of a started recording, with the part already heard filled in.
-  const last = isPart ? undefined : lastPlayed(s.slug);
-  const unfinished = last && !last.done && last.t > 1;
-  const started = unfinished || (last && last.finished < n);
-  const left = unfinished && n === 1 && s.durationSec ? s.durationSec - last.t : 0;
-  const label =
-    started && n > 1
-      ? unfinished ? `${last!.idx}. díl` : "Další díl"
-      : formatLength(left > 60 ? left : s.durationSec) || "Přehrát";
-  const heard = left > 60 ? ` style="--heard:${Math.round((last!.t / s.durationSec!) * 100)}%"` : "";
-  // the name says it all and contains what is written on the button
-  const what = [
-    `${started ? "Pokračovat" : "Přehrát"}: ${t.name}`,
-    isPart && `${s.partIdx}. díl`,
-    heard ? `zbývá ${label}` : label !== "Přehrát" && label.toLowerCase(),
-  ].filter(Boolean).join(", ");
-  const play =
-    n > 0 && !gated
-      ? `<button class="pill show-card__badge" type="button" data-slug="${attr(s.slug)}"${isPart ? ` data-idx="${attr(String(s.partIdx))}"` : ""}${heard}` +
-        ` aria-label="${attr(what)}">${icon("play")}<span>${esc(label)}</span></button>`
-      : length
-        ? `<span class="show-card__len">${spoken(length)}</span>`
-        : "";
+  const play = playPill(s, n) || (length ? `<span class="show-card__len">${spoken(length)}</span>` : "");
   const queue =
     n > 0 && !gated
       ? queueAddBtn(s, isPart ? { hint: `Přidat do fronty: ${t.name}, ${s.partIdx}. díl`, idx: s.partIdx!, partTitle: s.partTitle ?? `${s.partIdx}. díl` } : { hint: queueHint(n, t.name) })
@@ -368,8 +376,8 @@ function recBucket(createdAt: string): string {
 export async function recommendationsAllView(params: URLSearchParams): Promise<ViewResult> {
   const page = params.get("page") ? Number(params.get("page")) : 1;
   const title = "Co k poslechu";
-  const res = await api.recommendations({ page }).catch(() => null);
-  if (!res || !res.items.length) {
+  const res = await api.recommendations({ page });
+  if (!res.items.length) {
     return { title, html: `<section>${pageHead(title)}${emptyState("Zatím žádná doporučení", "Až nějaké přibude, najdete ho tady.", TO_SHOWS)}</section>` };
   }
   const groups = new Map<string, RecommendationItem[]>();
@@ -385,7 +393,7 @@ export async function recommendationsAllView(params: URLSearchParams): Promise<V
 
 /** Dedicated page for one selection — its shows in the usual card grid. */
 export async function selectionView(slug: string): Promise<ViewResult> {
-  const sel = await api.selection(slug).catch(() => null);
+  const sel = await api.selection(slug).catch(orNull);
   if (!sel) return notFound("Výběr nenalezen");
   return {
     title: sel.title,
@@ -431,7 +439,7 @@ export async function programmesView(): Promise<ViewResult> {
 /** Dedicated page for one category group — its shows across the grouped programmes. */
 export async function categoryGroupView(slug: string, params: URLSearchParams): Promise<ViewResult> {
   const page = params.get("page") ? Number(params.get("page")) : 1;
-  const grp = await api.categoryGroup(slug, page).catch(() => null);
+  const grp = await api.categoryGroup(slug, page).catch(orNull);
   if (!grp) return notFound("Kategorie nenalezena", { href: "/programmes", label: "Všechny kategorie" });
   const chips = grp.programmes.map((p) => `<a class="chip" href="/programme/${encodeURIComponent(p)}">${esc(p)}</a>`).join("");
   return {
@@ -448,7 +456,7 @@ export async function categoryGroupView(slug: string, params: URLSearchParams): 
 // ---- Moje: Naposledy, Oblíbené, Stažené ----
 
 /** On a phone the three live under one tab; wide screens list them in the header. */
-function librarySwitch(active: string): string {
+export function librarySwitch(active: string): string {
   const items = [
     { label: "Naposledy", href: "/historie" },
     { label: "Oblíbené", href: "/oblibene" },
@@ -541,34 +549,6 @@ export async function favouritesView(): Promise<ViewResult> {
     html:
       `<section>${librarySwitch("/oblibene")}<div class="head head--library"><h1>Oblíbené</h1>${favs.length ? `<span class="muted">${spoken(countShows(favs.length))}</span>` : ""}</div>` +
       `${body}${localNote(favs.length > 0, "Vymazat oblíbené", "fav-clear")}</section>`,
-  };
-}
-
-/** One downloaded show on the Stažené page (links to its detail, plays offline). */
-function savedCard(s: SavedShow): string {
-  const t = splitTitle(s.title);
-  const n = s.parts.length;
-  return (
-    `<li class="show-card saved-card">${cover(s.artworkUrl, "show-card__art")}` +
-    `<div class="show-card__text"><h2 class="show-card__title">${showLink(s)}</h2>` +
-    `<p class="show-card__meta">${factLine([t.by, s.showName, n > 1 && countParts(n), fmtBytes(s.totalBytes)])}</p></div>` +
-    `<div class="show-card__tools"><button class="pill show-card__badge" type="button" data-slug="${attr(s.slug)}" aria-label="${attr(`Přehrát: ${t.name}`)}">${icon("play")}<span>Přehrát</span></button>` +
-    `<button class="icon-btn offline-toggle" type="button" data-act="remove" data-slug="${attr(s.slug)}" aria-label="${attr(`Odebrat ze stažených: ${t.name}`)}">${tip("Odebrat ze stažených", icon("close"))}</button></div></li>`
-  );
-}
-
-/** "Stažené" — shows downloaded to this device, playable with no network. */
-export async function savedShowsView(): Promise<ViewResult> {
-  const shows = await listSavedShows();
-  const total = shows.reduce((sum, s) => sum + s.totalBytes, 0);
-  return {
-    title: "Stažené",
-    html:
-      `<section>${librarySwitch("/stazene")}<div class="head head--library"><h1>Stažené</h1>${shows.length ? `<span class="muted">${factLine([countShows(shows.length), fmtBytes(total)])}</span>` : ""}</div>` +
-      (shows.length
-        ? `<ul class="show-grid" role="list">${shows.map(savedCard).join("")}</ul>`
-        : emptyState("Zatím nic staženého", "Na stránce pořadu zvolte Stáhnout a přehrajete si ho i bez připojení.", TO_SHOWS)) +
-      `</section>`,
   };
 }
 
@@ -733,34 +713,31 @@ function partRow(show: ShowDetail, p: ShowDetail["parts"][number]): string {
   const prog = getProgress(`${show.slug}#${p.idx}`);
   const played = prog?.done ?? false;
   const resumeAt = !played && prog && prog.t > 1 ? prog.t : 0;
-  const canPlay = !!(p.audio?.streamable && p.audio.streamUrl);
+  const url = p.audio?.streamable && p.audio.streamUrl;
+  const plays = !!url && canPlay(url);
+  const wait = !url ? "Zpracovává se" : plays || locked() ? "" : "Není stažený";
   const own = ownPartTitle(show.title, p.title);
   const left =
     resumeAt && p.durationSec && p.durationSec - resumeAt > 60
       ? nextFact(`zbývá ${formatLength(p.durationSec - resumeAt)}`)
       : resumeAt ? nextFact(`od ${formatDuration(resumeAt)}`, `od ${sayTimeFrom(resumeAt)}`) : "";
-  const data = canPlay ? ` data-slug="${attr(show.slug)}" data-idx="${attr(String(p.idx))}"` : "";
+  const data = plays ? ` data-slug="${attr(show.slug)}" data-idx="${attr(String(p.idx))}"` : "";
   return (
-    `<li class="part${played ? " part--played" : ""}${canPlay ? " part--playable" : ""}"${data}>` +
-    (canPlay ? `<button class="icon-btn part__play" type="button" data-label="${attr(`Přehrát ${p.idx}. díl`)}" aria-label="${attr(`Přehrát ${p.idx}. díl`)}">${icon("play")}</button>` : "") +
+    `<li class="part${played ? " part--played" : ""}${plays ? " part--playable" : ""}"${data}>` +
+    (plays ? `<button class="icon-btn part__play" type="button" data-label="${attr(`Přehrát ${p.idx}. díl`)}" aria-label="${attr(`Přehrát ${p.idx}. díl`)}">${icon("play")}</button>` : `<span class="part__gap"></span>`) +
     `<div class="part__body"><p class="part__title">${esc(own ? `${p.idx}. ${own}` : `${p.idx}. díl`)}</p><p class="part__meta">` +
     `<span>${factLine([formatLength(p.durationSec), formatDay(p.publishedAt)])}</span>` +
     (left ? `<span class="part__resume">${left}</span>` : "") +
     `<span class="part__check">${icon("check", "icon--s")}${nextFact("poslechnuto")}</span>` +
-    (canPlay ? "" : `<span class="part__wait">${nextFact("Zpracovává se")}</span>`) +
+    (wait && `<span class="part__wait">${nextFact(wait)}</span>`) +
     `</p></div>` +
-    (canPlay ? queueAddBtn(show, { hint: `Přidat ${p.idx}. díl do fronty`, idx: p.idx, partTitle: p.title ?? `${p.idx}. díl` }) : "") +
+    (url ? queueAddBtn(show, { hint: `Přidat ${p.idx}. díl do fronty`, idx: p.idx, partTitle: p.title ?? `${p.idx}. díl` }) : "") +
     `</li>`
   );
 }
 
 export async function showView(slug: string): Promise<ViewResult> {
-  let show = await api.show(slug).catch(() => null);
-  if (!show) {
-    // Offline: if the API is unreachable but the show is downloaded, render from it.
-    const saved = await getSavedShow(slug).catch(() => null);
-    if (saved) show = savedToDetail(saved);
-  }
+  const show = await findShow(slug);
   if (!show) return notFound("Pořad nenalezen");
   api.recordDisplay(slug); // count this detail view (fire-and-forget)
   logView(show); // local Historie (coalesced)
@@ -782,9 +759,9 @@ export async function showView(slug: string): Promise<ViewResult> {
 
   const gated = locked();
   const single = show.audio.find((a) => a.streamable && a.streamUrl);
-  const playable: { idx: string | number }[] = show.parts.length
-    ? show.parts.filter((p) => p.audio?.streamable && p.audio.streamUrl).map((p) => ({ idx: p.idx }))
-    : single ? [{ idx: "single" }] : [];
+  const recordings = showParts(show);
+  const playable = recordings.filter((p) => canPlay(p.streamUrl)).map((p) => ({ idx: p.partIdx }));
+  const away = playable.length < recordings.length; // no connection, and not all of it is here
   const nQueue = nParts || (favData.streamable ? 1 : 0);
 
   const t = splitTitle(show.title);
@@ -796,12 +773,12 @@ export async function showView(slug: string): Promise<ViewResult> {
   const main = gated ? mujRozhlasLink(show.title) : playable.length ? mainPlayBtn(show, playable) : "";
   const note = gated
     ? "Tady pořad přehrát nejde, poslechnete si ho na mujRozhlas."
-    : playable.length ? "" : "Audio se zpracovává, zkuste to později.";
+    : playable.length ? "" : away ? "Pořad není stažený, bez připojení ho přehrát nejde." : "Audio se zpracovává, zkuste to později.";
   const actions =
     (nQueue && !gated ? queueAddBtn(show, { hint: queueHint(nQueue), cls: "action", label: "Do fronty" }) : "") +
     favBtn(favData, { cls: "action", label: "Oblíbené" }) +
     // filled by offline-ui.ts
-    (nQueue && !gated ? `<div class="offline" data-slug="${attr(show.slug)}"></div>` : "");
+    (recordings.length && !gated ? `<div class="offline" data-slug="${attr(show.slug)}"></div>` : "");
 
   // The transcript is licence-gated (left out when locked); the share row is not, it shares
   // the show's link.
@@ -810,8 +787,9 @@ export async function showView(slug: string): Promise<ViewResult> {
 
   return {
     title: show.title,
+    show,
     html: `
-      <article class="show">
+      <article class="show"${away ? " data-stale" : ""}>
         <div class="show__hero" data-artwork="${attr(show.artworkUrl ?? "")}">
           ${cover(show.artworkUrl, "show__cover", "first")}
           <div class="show__facts">${show.showName ? `<span><a href="/programme/${encodeURIComponent(show.showName)}">${esc(show.showName)}</a></span>` : ""}${facts.map((f) => `<span>${nextFact(f)}</span>`).join("")}</div>

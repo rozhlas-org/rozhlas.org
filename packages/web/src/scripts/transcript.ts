@@ -1,11 +1,12 @@
 // The transcript on a show's page: a button that loads and shows it. Clicking the text, or a time in
 // it, plays from there. And the buttons that share the page.
 
-import { api, type ShowTranscriptPart } from "./api.ts";
+import type { ShowTranscriptPart } from "./api.ts";
 import { attr } from "./format.ts";
 import { icon } from "./icons.ts";
 import { authActive, isAuthed, withUnlock } from "./auth.ts";
 import { announce } from "./notice.ts";
+import { findTranscript } from "./offline.ts";
 import { clickedSec, transcriptHtml, wireAim } from "./paragraphs.ts";
 import { playFromSlug } from "./player.ts";
 
@@ -103,7 +104,7 @@ export function wireTranscript(): void {
     label.textContent = "Načítám…";
     btn.setAttribute("aria-busy", "true"); // disabling it would take the focus away
     try {
-      if (!cache.has(slug)) cache.set(slug, (await api.showTranscript(slug)).parts);
+      if (!cache.has(slug)) cache.set(slug, await findTranscript(slug));
       body.innerHTML = renderTranscript(cache.get(slug)!);
       body.dataset.loaded = "1";
       const tab = body.querySelector<HTMLElement>("[role=tab]");

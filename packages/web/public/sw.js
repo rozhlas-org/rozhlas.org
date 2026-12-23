@@ -1,84 +1,21 @@
-// rozhlas.org service worker. App shell: network-first for navigations (never
-// stale after a deploy), cache-first for immutable hashed assets (fonts too). Offline
-// audio: gateway requests the player marked `?offline=1` (CID saved on this device)
-// are served from the IndexedDB blob saved by offline.ts (range-capable via
-// blob.slice). All other gateway traffic bypasses the SW. The API is never cached.
-// __BUILD__ is replaced with a unique id at build time (stamp-sw.ts). That makes
-// THIS file's bytes change every deploy, so the browser detects a new SW and runs
-// activate → which deletes every cache whose name !== CACHE, clearing the previous
-// build's shell + assets. A static name would never invalidate, so a stale (or
-// half-broken) cache could stick forever. Falls back to the literal in dev.
+// rozhlas.org service worker. Keeps one whole version of the app on the device, so that it opens
+// with no signal, with a bad one, and right after a new version went out:
+//   - installing stores everything the app needs to start. If any of it doesn't come, nothing
+//     changes and the version from before stays, whole as well;
+//   - opening the app takes the newest version, but only when all of it comes soon. Otherwise the
+//     stored one opens, and the new one is there the next time.
+// Downloaded recordings are played by the page itself (offline.ts). The way to them through here
+// (`?offline=1` on the gateway's address) is a spare one, for when the page can't get to its
+// database. No other audio, no covers and nothing from the API goes through this worker: when it
+// did and the database stopped answering, no díl could load until the app was reloaded.
+//
+// stamp-sw.ts writes the build and its files in here. It's also how a browser finds out that there
+// is a new version: it compares the bytes of this file.
 const CACHE = "rozhlas-shell-__BUILD__";
-const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
+const FILES = "__FILES__".split(" ");
+const SOON_MS = 3000;
 
-// --- offline audio: read the blob the page stored in IndexedDB (same DB as offline.ts) ---
-const ODB = "rozhlas-offline";
-// Bounded: if IndexedDB doesn't answer (it can wedge on a mobile PWA resumed from the
-// background) fall back to the network rather than leave the audio request hanging.
-const IDB_TIMEOUT_MS = 2000;
-function offlineAudioBlob(cid) {
-  return new Promise((resolve) => {
-    setTimeout(() => resolve(null), IDB_TIMEOUT_MS);
-    const r = indexedDB.open(ODB, 1);
-    r.onsuccess = () => {
-      const db = r.result;
-      if (!db.objectStoreNames.contains("audio")) {
-        db.close();
-        return resolve(null);
-      }
-      const g = db.transaction("audio", "readonly").objectStore("audio").get(cid);
-      g.onsuccess = () => resolve(g.result ? g.result.blob : null);
-      g.onerror = () => resolve(null);
-      g.transaction.oncomplete = () => db.close();
-    };
-    r.onerror = () => resolve(null);
-    r.onblocked = () => resolve(null);
-    // Create the same schema the page uses, in case the SW opens the DB first (e.g.
-    // serving cover art from the gateway) — otherwise it'd leave a store-less DB and
-    // the page's same-version open could never add the stores.
-    r.onupgradeneeded = () => {
-      const db = r.result;
-      if (!db.objectStoreNames.contains("audio")) db.createObjectStore("audio");
-      if (!db.objectStoreNames.contains("shows")) db.createObjectStore("shows");
-    };
-  });
-}
-
-// Serve a saved audio blob, honoring Range so the player can seek offline.
-async function serveAudio(req, cid) {
-  const blob = await offlineAudioBlob(cid);
-  if (!blob) return fetch(req); // not downloaded → straight to the gateway
-  const type = blob.type || "audio/mpeg";
-  const range = req.headers.get("range");
-  if (!range) {
-    return new Response(blob, {
-      status: 200,
-      headers: { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": String(blob.size) },
-    });
-  }
-  const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
-  let start = m[1] ? parseInt(m[1], 10) : 0;
-  let end = m[2] ? parseInt(m[2], 10) : blob.size - 1;
-  if (start >= blob.size) {
-    return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${blob.size}` } });
-  }
-  end = Math.min(end, blob.size - 1);
-  return new Response(blob.slice(start, end + 1), {
-    status: 206,
-    headers: {
-      "Content-Type": type,
-      "Accept-Ranges": "bytes",
-      "Content-Range": `bytes ${start}-${end}/${blob.size}`,
-      "Content-Length": String(end - start + 1),
-    },
-  });
-}
-
-self.addEventListener("install", (e) => {
-  e.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()),
-  );
-});
+self.addEventListener("install", (e) => e.waitUntil(store().then(() => self.skipWaiting())));
 
 self.addEventListener("activate", (e) => {
   e.waitUntil(
@@ -93,51 +30,90 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-
-  // IPFS gateway: answer only URLs the player marked as saved offline, from the blob.
-  // Normal streaming (and cover art) never goes through the SW: proxying every media
-  // range request via respondWith put an IndexedDB open in front of each one, and when
-  // that hung, no díl could load again until the app was reloaded.
   if (url.hostname === "ipfs.rozhlas.org") {
     const cid = url.searchParams.has("offline") && url.pathname.split("/ipfs/")[1]?.split("/")[0];
-    if (cid) e.respondWith(serveAudio(req, cid));
-    return;
+    if (cid) e.respondWith(recording(req, cid));
+  } else if (url.origin === self.location.origin) {
+    e.respondWith(req.mode === "navigate" ? openApp(req) : stored(req).then((file) => file || fetch(req)));
   }
-  // The API is dynamic + cross-origin — never cache.
-  if (url.hostname === "api.rozhlas.org") return;
-
-  if (url.origin !== self.location.origin) return;
-
-  // Navigations (deep routes resolve via 404.html → the same shell): network-first,
-  // fall back to the precached shell when offline.
-  if (req.mode === "navigate") {
-    e.respondWith(networkFirst(req));
-    return;
-  }
-  // Own static assets (Astro hashes /_astro/* → immutable) — cache-first.
-  e.respondWith(cacheFirst(req));
 });
 
-async function cacheFirst(req) {
-  const cached = await caches.match(req);
-  if (cached) return cached;
-  try {
-    const res = await fetch(req);
-    if (res && (res.ok || res.type === "opaque")) {
-      (await caches.open(CACHE)).put(req, res.clone());
-    }
-    return res;
-  } catch {
-    return cached || Response.error();
-  }
+// ---- the app ----
+
+const stored = (what) => caches.match(what, { cacheName: CACHE });
+
+/** The scripts and styles a page can't start without. */
+const needs = (html) => [...new Set(html.match(/\/_astro\/[\w.-]+\.(?:js|css)/g))];
+
+async function store() {
+  const cache = await caches.open(CACHE);
+  // past the browser's cache, where the page of the version before can still be
+  const page = await fetch("/", { cache: "reload" });
+  const files = needs(await page.clone().text());
+  // For a while after a deploy some servers still send the old page, and that one needs other files.
+  if (!page.ok || !files.length || !files.every((f) => FILES.includes(f))) throw new Error("The page is from another build");
+  await Promise.all([cache.put("/", page), ...FILES.map((f) => add(cache, f))]);
 }
 
-async function networkFirst(req) {
-  try {
-    const res = await fetch(req);
-    if (res && res.ok) (await caches.open(CACHE)).put("/", res.clone()); // keep the shell fresh
-    return res;
-  } catch {
-    return (await caches.match(req)) || (await caches.match("/")) || Response.error();
-  }
+/** A file in /_astro has another name when it changes, so what an older version has is good. */
+async function add(cache, file) {
+  const had = file.startsWith("/_astro/") && (await caches.match(file));
+  return had ? cache.put(file, had) : cache.add(new Request(file, { cache: "no-cache" }));
+}
+
+/** Every address of the app is the same page, the scripts in it tell them apart. */
+async function openApp(req) {
+  const mine = await stored("/");
+  const newest = fromServer(req);
+  if (!mine) return newest;
+  return Promise.race([newest.catch(() => mine), new Promise((res) => setTimeout(res, SOON_MS, mine))]);
+}
+
+/** A newer page is no use without its scripts and styles, so they come first: the signal could be
+ *  gone before the page asks for them. */
+async function fromServer(req) {
+  const page = await fetch(req);
+  if (page.type === "opaqueredirect" || (page.ok && !page.headers.get("content-type")?.includes("text/html"))) return page;
+  const files = needs(await page.clone().text());
+  if (!files.length) throw new Error("Not the app"); // the server's own page about a failure
+  const cache = await caches.open(CACHE);
+  await Promise.all(files.map(async (f) => (await stored(f)) || add(cache, f)));
+  return page;
+}
+
+// ---- a downloaded recording ----
+
+const DB_MS = 2000; // the database may not answer at all, and then the network is better than waiting
+
+function savedBlob(cid) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, DB_MS, null);
+    const open = indexedDB.open("rozhlas-offline", 1);
+    open.onerror = open.onblocked = () => resolve(null);
+    // The same as in offline.ts. A database made here without them would stay without them.
+    open.onupgradeneeded = () => ["audio", "shows"].forEach((name) => open.result.createObjectStore(name));
+    open.onsuccess = () => {
+      const tx = open.result.transaction("audio");
+      const get = tx.objectStore("audio").get(cid);
+      get.onsuccess = () => resolve(get.result?.blob ?? null);
+      get.onerror = () => resolve(null);
+      tx.oncomplete = () => open.result.close();
+    };
+  });
+}
+
+/** Browsers ask for recordings in ranges, and seek only when they get them. */
+async function recording(req, cid) {
+  const blob = await savedBlob(cid);
+  if (!blob) return fetch(req);
+  const headers = { "Content-Type": blob.type || "audio/mpeg", "Accept-Ranges": "bytes" };
+  const [, from, to] = /bytes=(\d*)-(\d*)/.exec(req.headers.get("range")) ?? [];
+  if (from === undefined) return new Response(blob, { headers: { ...headers, "Content-Length": blob.size } });
+  const start = from ? Number(from) : Math.max(0, blob.size - Number(to || blob.size)); // "-500" are the last 500 bytes
+  const end = from && to ? Math.min(Number(to), blob.size - 1) : blob.size - 1;
+  if (start > end) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${blob.size}` } });
+  return new Response(blob.slice(start, end + 1), {
+    status: 206,
+    headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${blob.size}`, "Content-Length": end - start + 1 },
+  });
 }

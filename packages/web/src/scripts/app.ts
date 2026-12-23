@@ -17,7 +17,6 @@ import {
   selectionView,
   recommendationsAllView,
   authView,
-  savedShowsView,
   showView,
   transcriptSearchView,
   wireOmniMore,
@@ -25,9 +24,12 @@ import {
   type ViewResult,
 } from "./views.ts";
 import { accessibilityView } from "./accessibility.ts";
+import { API_BASE } from "./api.ts";
+import { watchConnection } from "./connection.ts";
 import { successor } from "./focus.ts";
 import { splitTitle } from "./format.ts";
-import { initOffline, mountOffline } from "./offline-ui.ts";
+import { failureView, initOffline, mountOffline, savedShowsView } from "./offline-ui.ts";
+import { playableShows } from "./offline.ts";
 import { wireAudioProgress } from "./progress.ts";
 import { clearHistory } from "./history.ts";
 import { clearFavourites, toggleFavourite } from "./favourites.ts";
@@ -36,11 +38,11 @@ import { closePlayer, initPlayer, syncNowPlaying } from "./player.ts";
 import { followPlayer, mountResume, wireResume } from "./resume.ts";
 import { clearSearches, wireSearches } from "./searches.ts";
 import { calm } from "./motion.ts";
-import { announce, confirmed } from "./notice.ts";
+import { announce, confirmed, notice } from "./notice.ts";
 import { wireTranscript } from "./transcript.ts";
 import { initTheme } from "./theme.ts";
 import { initPwa } from "./pwa.ts";
-import { checkPassword, setAuthed } from "./auth.ts";
+import { checkPassword, locked, setAuthed } from "./auth.ts";
 
 const app = document.getElementById("app")!;
 
@@ -168,13 +170,15 @@ interface Arrival {
   focus?: () => HTMLElement | null | undefined;
   /** The focus stays on the control that changed the view, so say what the view shows now. */
   stay?: boolean;
+  /** Nobody asked for it, so nothing else changes. */
+  quiet?: boolean;
 }
 /** Draw the view for the current URL. */
-async function render({ y = 0, focus, stay }: Arrival = {}): Promise<void> {
+async function render({ y = 0, focus, stay, quiet }: Arrival = {}): Promise<void> {
   const mine = ++token;
-  const slow = setTimeout(() => announce("Načítám…"), 1000);
+  const slow = [setTimeout(() => announce("Načítám…"), 1000), setTimeout(() => void offerSaved(mine), 4000)];
   app.setAttribute("aria-busy", "true");
-  closePlayer(false); // the phone's full screen would hide the new view
+  if (!quiet) closePlayer(false); // the phone's full screen would hide the new view
   markNav();
   try {
     const view = await resolve();
@@ -194,20 +198,40 @@ async function render({ y = 0, focus, stay }: Arrival = {}): Promise<void> {
     finishShow(); // tint the show page after its cover
     mountResume();
     void loadSimilar(); // lazily fill "Podobné pořady" if this view has the mount
-    void mountOffline(); // lazily fill the detail page's download control
+    mountOffline(view.show); // the download control of a show's page
     document.getElementById("auth-pw")?.focus(); // /auth: focus the password field
   } catch (err) {
+    console.error(err);
+    const view = await failureView();
     if (mine !== token) return;
     shown = "";
-    app.innerHTML = `<section>${emptyState("Nepodařilo se načíst data", "Zkontrolujte připojení a zkuste to znovu. Stažené pořady hrají i bez něj.", { href: location.pathname + location.search, label: "Zkusit znovu" }, "h1")}</section>`;
-    document.title = "Nepodařilo se načíst — rozhlas.org";
+    app.innerHTML = view.html;
+    document.title = `${view.title} — rozhlas.org`;
+    syncNowPlaying();
+    mountOffline();
     if (mine > 1) moveFocus();
-    console.error(err);
   } finally {
-    clearTimeout(slow);
+    slow.forEach(clearTimeout);
     if (mine === token) app.removeAttribute("aria-busy");
   }
 }
+
+/** The signal is weak and the view isn't coming. What is on the device doesn't have to wait. */
+async function offerSaved(mine: number): Promise<void> {
+  if (locked() || !(await playableShows()).length || mine !== token || !app.hasAttribute("aria-busy")) return;
+  notice("Připojení je slabé", { label: "Stažené", run: () => navigate("/stazene") });
+}
+
+/** Draw the view again in its place. The focus stays where it is, or on the same control. */
+function refresh(): void {
+  const had = document.activeElement as HTMLElement | null;
+  const nameOf = (el: HTMLElement) => el.getAttribute("aria-label") ?? el.textContent;
+  const name = had && app.contains(had) ? nameOf(had) : null;
+  void render({ y: scrollY, quiet: true, focus: () => (name == null ? had : [...app.querySelectorAll<HTMLElement>("a, button")].find((el) => nameOf(el) === name)) });
+}
+
+// Back online: what couldn't be loaded, or was drawn only from what is on the device.
+window.addEventListener("online", () => app.querySelector("[data-stale]") && refresh());
 
 /** Go to another view. `link` is what was followed, when it's in the present one. */
 function navigate(url: string, link?: HTMLAnchorElement) {
@@ -399,11 +423,9 @@ wireSearches();
 wireTranscript();
 // PWA: register the app-shell service worker + opt-in install link.
 initPwa();
-// Offline downloads: the show page's "Stáhnout" control + Stažené removals.
-initOffline((btn) => {
-  announce("Odebráno ze stažených");
-  redraw(btn, ".saved-card .offline-toggle");
-});
+watchConnection(`${API_BASE}/healthz`);
+// Offline downloads: the show page's "Stáhnout" control and the Stažené page.
+initOffline(refresh, (btn) => redraw(btn, ".saved-list [data-act=remove]"));
 // "Načíst další" on omnisearch — append the next page of results in place.
 wireOmniMore();
 

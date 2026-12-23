@@ -3,6 +3,8 @@
 // contrast. The visible <img> stays a plain one; this reads a second, CORS copy of the same
 // (cached) file and gives up quietly when it can't.
 
+import { local } from "./offline.ts";
+
 const SIZE = 24; // the cover is averaged down to this many pixels a side
 const SECTORS = 12;
 
@@ -48,7 +50,10 @@ function read(url: string): Promise<Tint | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onerror = () => resolve(null);
+    img.onerror = () => {
+      cache.delete(url); // with a connection it may come the next time
+      resolve(null);
+    };
     img.onload = () => {
       try {
         const canvas = document.createElement("canvas");
@@ -60,7 +65,7 @@ function read(url: string): Promise<Tint | null> {
         resolve(null);
       }
     };
-    img.src = url;
+    img.src = local(url);
   });
 }
 

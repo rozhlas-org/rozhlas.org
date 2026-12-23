@@ -229,6 +229,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 @media (hover: hover) and (pointer: fine) {
   .site-nav a:hover, .icon-btn:not(:disabled):hover { color: var(--text); background: var(--fill); }
   .btn:not(:disabled):hover, .pill:hover, .action:hover { background: var(--fill-hover); }
+  .pill.is-current:hover { color: var(--action-hover); }
   .btn--play:not(:disabled):hover { background: var(--action-hover); }
   .btn--strong:not(:disabled):hover { background: var(--muted); }
   .btn--quiet:hover, .btn--danger:hover { background: var(--fill); }
@@ -580,11 +581,11 @@ form[role="search"] { position: relative; }
 .offline { display: contents; }
 .offline > .offline-state { grid-column: 1 / -1; }
 .offline-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--text); font-size: 0.875rem; line-height: 1.25rem; }
-.offline-state > .btn { margin-left: auto; }
+.offline-state__acts { display: flex; gap: var(--s2); margin-left: auto; }
 .offline-progress { flex: 1 1 10rem; }
+.show-card__text > .offline-progress { margin-top: var(--s2); font-size: 0.875rem; line-height: 1.25rem; }
 .offline-progress__track { height: 4px; margin-top: var(--s1); border-radius: var(--r-full); background: var(--line); overflow: hidden; }
 .offline-progress__bar { height: 100%; background: var(--text); }
-.offline-err { grid-column: 1 / -1; color: var(--danger); font-size: 0.875rem; line-height: 1.25rem; }
 .share { display: flex; flex-wrap: wrap; gap: 0 var(--s2); margin-left: calc(-1 * var(--s2)); }
 .show__tools .share .btn { background: none; }
 .show__tools .share [aria-pressed="true"] { background: var(--on-tint); color: var(--text); }
@@ -617,7 +618,6 @@ form[role="search"] { position: relative; }
   .actions { display: contents; }
   .action { flex-direction: row; width: auto; min-height: 3rem; padding: 0 var(--s4); gap: var(--s2); }
   .offline > .offline-state { flex: 1 1 100%; max-width: 30rem; }
-  .offline > .offline-err { flex-basis: 100%; }
   /* the text column continues under the title, not under the cover */
   .show__body { margin-top: var(--s8); padding-left: calc(var(--s6) + 17.5rem + var(--s8)); }
 }
@@ -631,6 +631,7 @@ form[role="search"] { position: relative; }
 .parts { position: relative; z-index: 0; }
 .part__play { color: var(--text); background: var(--fill); }
 .part--playing .part__play { color: var(--on-action); background: var(--action); }
+.part__gap { flex: none; width: 2.75rem; }
 .part__body { flex: 1; min-width: 0; padding: var(--s1) 0; }
 .part__title { font-weight: 600; text-wrap: pretty; }
 .part__meta { display: flex; flex-wrap: wrap; column-gap: var(--s3); color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
@@ -935,7 +936,7 @@ form[role="search"] { position: relative; }
 
 /* ===== the lock (html.no-play): no way to play, queue, download or read a transcript =====
    views.ts leaves these out as well; this also covers the shell and the time before it runs. */
-html.no-play :is(.show-card__badge, .show-detail__badge, .part__play, .queue-add, .offline, .resume, .tx-hit, #player),
+html.no-play :is(.show-card__badge, .show-detail__badge, .part__play, .part__gap, .queue-add, .offline, .resume, .tx-hit, #player),
 html.no-play :is(a[href="/stazene"], a[href="/transcripts"], a[href="#player"]) { display: none !important; }
 html.no-play { --player-h: 0px; }
 html.no-play .tabbar { box-shadow: 0 -1px 0 var(--line); }

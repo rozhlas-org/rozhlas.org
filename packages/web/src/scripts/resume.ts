@@ -11,6 +11,7 @@ import { getHistory, type HistoryEntry } from "./history.ts";
 import { icon, tip } from "./icons.ts";
 import { calm } from "./motion.ts";
 import { notice } from "./notice.ts";
+import { local } from "./offline.ts";
 import { currentSlug } from "./player.ts";
 import { lastPlayed, putAway } from "./progress.ts";
 import { factLine } from "./spoken.ts";
@@ -29,7 +30,7 @@ function row(e: HistoryEntry): string {
   const place = next != null ? `${next}. díl` : factLine([last.idx !== "single" && `${last.idx}. díl`, left]);
   return (
     `<li class="resume__item" data-slug="${attr(e.slug)}"><span class="resume__under" aria-hidden="true">${icon("close", "icon--s")}Odebrat</span>` +
-    `<div class="resume__row"><span class="cover">${e.artworkUrl ? `<img src="${attr(e.artworkUrl)}" alt="" />` : ""}</span>` +
+    `<div class="resume__row"><span class="cover">${e.artworkUrl ? `<img src="${attr(local(e.artworkUrl))}" alt="" />` : ""}</span>` +
     `<div class="resume__text"><a href="/show/${encodeURIComponent(e.slug)}">${titleHtml(e.title)}</a><p>${place}</p></div>` +
     `<button class="icon-btn resume__remove" type="button" aria-label="${attr(`Odebrat z rozposlouchaných: ${t.name}`)}">${tip("Odebrat z rozposlouchaných", icon("close", "icon--s"))}</button>` +
     `<button class="icon-btn show-card__badge" type="button" data-slug="${attr(e.slug)}"${next != null ? ` data-idx="${attr(String(next))}"` : ""} aria-label="${attr(`Pokračovat: ${t.name}`)}">${icon("play")}</button></div></li>`
