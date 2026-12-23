@@ -302,8 +302,8 @@ function PreviewPage({ sel, items }: { sel: SelectionRow; items: Items }) {
                 </div>
                 <div class="show-card__text">
                   <h3 class="show-card__title">
-                    <a class="show-card__link" href={showUrl(it.slug)} title={it.title} target="_blank" rel="noopener">
-                      {t.name}
+                    <a class="show-card__link" href={showUrl(it.slug)} target="_blank" rel="noopener">
+                      <span role="none" title={it.title}>{t.name}</span>
                     </a>
                   </h3>
                   <p class="show-card__meta">{dots([it.partIdx != null && `${it.partIdx}. díl`, t.by, it.showName])}</p>

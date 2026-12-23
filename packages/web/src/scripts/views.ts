@@ -3,10 +3,10 @@
 
 import { api, type CategoryGroup, type ListResult, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
 import {
-  attr, countOf, countParts, countShows, dots, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
-  formatLength, formatTime, ownPartTitle, splitTitle, stripHtml,
+  attr, countOf, countParts, countShows, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
+  formatLength, formatTime, ownPartTitle, splitTitle, stripHtml, titleHtml,
 } from "./format.ts";
-import { icon } from "./icons.ts";
+import { icon, tip } from "./icons.ts";
 import { getProgress, lastPlayed, resumeStartIndex, showHasProgress } from "./progress.ts";
 import { getHistory, logView, type HistoryEntry } from "./history.ts";
 import { getFavourites, isFavourite, refreshFavourite, type FavItem } from "./favourites.ts";
@@ -14,12 +14,17 @@ import { getSavedShow, savedToDetail, listSavedShows, fmtBytes, type SavedShow }
 import { resumeSection } from "./resume.ts";
 import { rememberSearch, searchedBefore } from "./searches.ts";
 import { shareRow } from "./transcript.ts";
+import { announce } from "./notice.ts";
+import { aloud, factLine, sayTimeFrom, spoken } from "./spoken.ts";
 import { tint } from "./tint.ts";
 import { locked, isAuthed, clearAuthed } from "./auth.ts";
 
 export interface ViewResult {
   title: string;
+  /** After a search the focus goes to the heading in the part marked `data-focus`. */
   html: string;
+  /** What sorting or a filter led to, said while the focus stays on the control. */
+  say?: string;
 }
 
 const DAY = 86_400_000;
@@ -58,13 +63,13 @@ function notFound(title: string, action = TO_SHOWS): ViewResult {
 }
 
 /** Links that switch between a few views of one page. With `stay` they only change what's below
- *  them, and the router keeps the page in place. */
-function segments(items: { label: string; href: string; active: boolean }[], opts: { cls?: string; stay?: boolean } = {}): string {
+ *  them, and the router keeps the page in place. `name` says what they switch. */
+function segments(name: string, items: { label: string; href: string; active: boolean }[], opts: { cls?: string; stay?: boolean } = {}): string {
   const { cls, stay } = opts;
   const links = items
     .map((i) => `<a href="${attr(i.href)}"${stay ? " data-stay" : ""}${i.active ? ` class="is-active" aria-current="true"` : ""}>${esc(i.label)}</a>`)
     .join("");
-  return `<div class="seg${cls ? ` ${cls}` : ""}">${links}</div>`;
+  return `<div class="seg${cls ? ` ${cls}` : ""}" role="group" aria-label="${attr(name)}">${links}</div>`;
 }
 
 /**
@@ -84,26 +89,30 @@ function queueAddBtn(
   return (
     `<button class="queue-add ${opts.cls ?? "icon-btn"}" type="button" data-slug="${attr(s.slug)}"` +
     ` data-title="${attr(s.title)}" data-showname="${attr(s.showName ?? "")}"${idxAttr}${ptAttr}${artAttr}` +
-    ` aria-label="${attr(opts.hint)}" title="${attr(opts.hint)}">` +
-    icon("plus") +
-    (opts.label ? `<span class="queue-add__label">${esc(opts.label)}</span>` : "") +
+    ` aria-label="${attr(opts.hint)}">` +
+    tip(opts.hint, icon("plus") + (opts.label ? `<span class="queue-add__label">${esc(opts.label)}</span>` : "")) +
     `</button>`
   );
 }
 
-/** Adding a show queues all its díly, so a multi-part one says how many. */
-const queueHint = (n: number): string => (n > 1 ? `Přidat do fronty (${countParts(n)})` : "Přidat do fronty");
+/** Adding a show queues all its díly, so a multi-part one says how many. In a list of shows it also
+ *  says which one, as every button there does: out of the card "Přidat do fronty" means nothing. */
+const queueHint = (n: number, name?: string): string => `Přidat do fronty${name ? `: ${name}` : ""}${n > 1 ? ` (${countParts(n)})` : ""}`;
 
 /** Fields a favourite toggle needs to render a card later — a subset of ShowListItem. */
 type FavCardData = Omit<FavItem, "addedAt">;
 
+/** What pressing the star will do, for a mouse. */
+export const favHint = (saved: boolean): string => (saved ? "Odebrat z oblíbených" : "Přidat do oblíbených");
+
 /**
  * "Oblíbené" save toggle. Carries every card field on `data-*` so favourites.ts can store the
- * show without refetching. `aria-pressed` reflects the saved state; app.ts flips it in place.
+ * show without refetching. Its name stays the same and `aria-pressed` tells the state; app.ts
+ * flips it in place.
  */
-function favBtn(f: FavCardData, opts: { cls: string; label?: string }): string {
+function favBtn(f: FavCardData, opts: { cls: string; label?: string; name?: string }): string {
   const saved = isFavourite(f.slug);
-  const hint = saved ? "Odebrat z oblíbených" : "Přidat do oblíbených";
+  const star = icon(saved ? "star-on" : "star");
   return (
     `<button class="fav-toggle ${opts.cls}" type="button" aria-pressed="${saved}"` +
     ` data-slug="${attr(f.slug)}" data-title="${attr(f.title)}" data-showname="${attr(f.showName ?? "")}"` +
@@ -111,18 +120,25 @@ function favBtn(f: FavCardData, opts: { cls: string; label?: string }): string {
     ` data-durationsec="${attr(f.durationSec == null ? "" : String(f.durationSec))}" data-publishedat="${attr(f.publishedAt ?? "")}"` +
     ` data-plays="${attr(String(f.plays))}" data-displays="${attr(String(f.displays))}"` +
     ` data-streamable="${f.streamable ? "1" : "0"}" data-streamableparts="${attr(String(f.streamablePartCount))}"` +
-    ` aria-label="${attr(hint)}" title="${attr(hint)}">${icon(saved ? "star-on" : "star")}${opts.label ? `<span>${esc(opts.label)}</span>` : ""}</button>`
+    (opts.label ? `>${star}<span>${esc(opts.label)}</span>` : ` aria-label="${attr(`Oblíbené: ${opts.name}`)}">${tip(favHint(saved), star)}`) +
+    `</button>`
   );
 }
 
-/** A place in the recording where the searched words are spoken; player.ts plays from there. */
-function txHit(slug: string, h: { startSec: number; partIdx: number | null }, snippet: string): string {
+/** The link that covers a whole card. */
+function showLink(s: { slug: string; title: string }): string {
+  return `<a class="show-card__link" href="/show/${encodeURIComponent(s.slug)}">${titleHtml(s.title)}</a>`;
+}
+
+/** A place in the recording where the searched words are spoken. The button lies over the whole of
+ *  it and player.ts plays from there; the words are ordinary text, so that they can be read. */
+function txHit(s: { slug: string; title: string }, h: { startSec: number; partIdx: number | null }, snippet: string): string {
   const at = formatDuration(h.startSec) || "0:00";
-  const dil = h.partIdx == null ? "" : `<span class="tx-hit__dil">${h.partIdx}. díl</span>`;
+  const dil = h.partIdx == null ? "" : `${h.partIdx}. díl`;
+  const what = `Přehrát od ${at}: ${splitTitle(s.title).name}${dil && `, ${dil}`}`;
   return (
-    `<button class="tx-hit" type="button" data-slug="${attr(slug)}" data-part="${h.partIdx ?? "single"}" data-seek="${h.startSec}"` +
-    ` aria-label="${attr(`Přehrát od ${at}`)}"><span class="tx-hit__time">${icon("play", "icon--s")}${at}</span>` +
-    `<span class="tx-hit__text">${dil}${excerpt(snippet)}</span></button>`
+    `<button type="button" data-slug="${attr(s.slug)}" data-part="${h.partIdx ?? "single"}" data-seek="${h.startSec}" aria-label="${attr(what)}">${icon("play", "icon--s")}${at}</button>` +
+    `<p class="tx-hit__text">${dil && `<span class="tx-hit__dil">${dil} </span>`}${excerpt(snippet)}</p>`
   );
 }
 
@@ -132,6 +148,8 @@ interface CardOpts {
   /** The editor's reason to listen. */
   note?: string | null;
   load?: Load;
+  /** One level below the heading over the list. */
+  heading?: "h2" | "h3";
 }
 
 /** One show in a list: cover, what it is, and a row to play it, queue it or save it. */
@@ -145,7 +163,7 @@ function showCard(s: ShowListItem, opts: CardOpts = {}): string {
   // star (favourites are per whole show).
   const isPart = s.partIdx != null;
   const programme = s.showName && !s.title.startsWith(s.showName) ? s.showName : "";
-  const meta = dots([
+  const meta = factLine([
     isPart && `${s.partIdx}. díl`,
     t.by,
     programme,
@@ -166,38 +184,47 @@ function showCard(s: ShowListItem, opts: CardOpts = {}): string {
       ? unfinished ? `${last!.idx}. díl` : "Další díl"
       : formatLength(left > 60 ? left : s.durationSec) || "Přehrát";
   const heard = left > 60 ? ` style="--heard:${Math.round((last!.t / s.durationSec!) * 100)}%"` : "";
-  const what = `${started ? "Pokračovat" : "Přehrát"}: ${t.name}${isPart ? `, ${s.partIdx}. díl` : ""}${heard ? `, zbývá ${label}` : ""}`;
+  // the name says it all and contains what is written on the button
+  const what = [
+    `${started ? "Pokračovat" : "Přehrát"}: ${t.name}`,
+    isPart && `${s.partIdx}. díl`,
+    heard ? `zbývá ${label}` : label !== "Přehrát" && label.toLowerCase(),
+  ].filter(Boolean).join(", ");
   const play =
     n > 0 && !gated
       ? `<button class="pill show-card__badge" type="button" data-slug="${attr(s.slug)}"${isPart ? ` data-idx="${attr(String(s.partIdx))}"` : ""}${heard}` +
         ` aria-label="${attr(what)}">${icon("play")}<span>${esc(label)}</span></button>`
       : length
-        ? `<span class="show-card__len">${length}</span>`
+        ? `<span class="show-card__len">${spoken(length)}</span>`
         : "";
   const queue =
     n > 0 && !gated
-      ? queueAddBtn(s, isPart ? { hint: "Přidat díl do fronty", idx: s.partIdx!, partTitle: s.partTitle ?? `${s.partIdx}. díl` } : { hint: queueHint(n) })
+      ? queueAddBtn(s, isPart ? { hint: `Přidat do fronty: ${t.name}, ${s.partIdx}. díl`, idx: s.partIdx!, partTitle: s.partTitle ?? `${s.partIdx}. díl` } : { hint: queueHint(n, t.name) })
       : "";
   // Transcripts are licence-gated: a locked visitor doesn't get the spoken words.
   const hit = s.transcriptHit
-    ? gated ? "" : txHit(s.slug, s.transcriptHit, s.transcriptHit.snippet)
+    ? gated ? "" : `<div class="tx-hit">${txHit(s, s.transcriptHit, s.transcriptHit.snippet)}</div>`
     : s.snippet ? `<p class="show-card__snippet">${excerpt(s.snippet)}</p>` : "";
+  const h = opts.heading ?? "h3";
   return (
-    `<article class="show-card">` +
+    `<li class="show-card">` +
     cover(s.artworkUrl, "show-card__art", opts.load) +
-    `<div class="show-card__text"><h3 class="show-card__title"><a class="show-card__link" href="/show/${encodeURIComponent(s.slug)}" title="${attr(s.title)}">${esc(t.name)}</a></h3>` +
+    `<div class="show-card__text"><${h} class="show-card__title">${showLink(s)}</${h}>` +
     `<p class="show-card__meta">${meta}</p>` +
     (opts.note ? `<p class="show-card__note">${esc(opts.note)}</p>` : "") +
     `</div>${hit}` +
-    `<div class="show-card__tools">${play || `<span class="show-card__len"></span>`}${queue}${isPart ? "" : favBtn(s, { cls: "icon-btn show-card__fav" })}</div>` +
-    `</article>`
+    `<div class="show-card__tools">${play || `<span class="show-card__len"></span>`}${queue}${isPart ? "" : favBtn(s, { cls: "icon-btn show-card__fav", name: t.name })}</div>` +
+    `</li>`
   );
 }
 
 function showGrid(items: ShowListItem[], opts: CardOpts = {}, cls = "show-grid"): string {
   if (!items.length) return emptyState("Tady zatím nic není", "Zkuste jiný výběr nebo hledání.", { href: "/omnisearch", label: "Hledat pořad" });
-  return `<div class="${cls}">${items.map((s, i) => showCard(s, { load: i < 6 ? "now" : "lazy", ...opts })).join("")}</div>`;
+  return `<ul class="${cls}" role="list">${items.map((s, i) => showCard(s, { load: i < 6 ? "now" : "lazy", ...opts })).join("")}</ul>`;
 }
+
+/** Pages of one list differ in the browser's history and among its tabs. */
+const paged = (title: string, page: number): string => (page > 1 ? `${title}, strana ${page}` : title);
 
 /** `base` ends with "&" or "?" — e.g. "/?q=foo&" or "/kategorie/pohadky?". */
 function pagination(page: number, pageSize: number, total: number, base: string): string {
@@ -209,9 +236,9 @@ function pagination(page: number, pageSize: number, total: number, base: string)
       : `<span class="btn" aria-disabled="true">${inner}</span>`;
   return (
     `<nav class="pagination" aria-label="Stránkování">` +
-    link(page - 1, "prev", `${icon("left", "icon--s")}Předchozí`) +
-    `<span class="pagination__status">${formatCount(page)} z ${formatCount(pages)}</span>` +
-    link(page + 1, "next", `Další${icon("right", "icon--s")}`) +
+    link(page - 1, "prev", `${icon("left", "icon--s")}<span>Předchozí<span class="vh"> strana</span></span>`) +
+    `<span class="pagination__status">${spoken(`${formatCount(page)} z ${formatCount(pages)}`, `Strana ${page} z ${pages}`)}</span>` +
+    link(page + 1, "next", `<span>Další<span class="vh"> strana</span></span>${icon("right", "icon--s")}`) +
     `</nav>`
   );
 }
@@ -224,12 +251,13 @@ function pageHead(title: string, opts: { lead?: string; back?: { href: string; l
   );
 }
 
-function searchField(q: string, opts: { action: string; label: string; button?: boolean }): string {
+/** `name` tells the page's search areas apart. */
+function searchField(q: string, opts: { action: string; name: string; label: string; button?: boolean }): string {
   return (
-    `<form action="${opts.action}" method="get" role="search"><label class="field">${icon("search")}` +
-    `<input type="search" name="q" value="${attr(q)}" placeholder="${attr(opts.label)}" aria-label="${attr(opts.label)}" enterkeyhint="search" autocomplete="off" />` +
+    `<form action="${opts.action}" method="get" role="search" aria-label="${attr(opts.name)}"><div class="field"><label>${icon("search")}` +
+    `<input type="search" name="q" value="${attr(q)}" placeholder="${attr(opts.label)}" aria-label="${attr(opts.label)}" enterkeyhint="search" autocomplete="off" /></label>` +
     (opts.button ? `<button class="btn btn--strong" type="submit">Hledat</button>` : "") +
-    `</label></form>`
+    `</div></form>`
   );
 }
 
@@ -243,6 +271,7 @@ const SORTS: [SortKey, string, string][] = [
 
 function sortControl(current: SortKey, params: URLSearchParams): string {
   return segments(
+    "Řazení",
     SORTS.map(([key, label]) => {
       const p = new URLSearchParams(params);
       if (key === "added") p.delete("sort");
@@ -280,24 +309,25 @@ export async function browseView(params: URLSearchParams): Promise<ViewResult> {
   const level = isHome ? "h2" : "h1";
   const heading = programme ?? (q ? `Názvy s „${q}“` : SORTS.find(([k]) => k === sort)![2]);
   const filter =
-    `<form class="filter${q ? " is-open" : ""}" id="filter" action="/" method="get" role="search">` +
+    `<form class="filter${q ? " is-open" : ""}" id="filter" action="/" method="get" role="search" aria-label="Filtrovat názvy">` +
     `<label class="field field--s">${icon("search", "icon--s")}<input type="search" name="q" value="${attr(q ?? "")}" placeholder="Filtrovat názvy" aria-label="Filtrovat pořady podle názvu" enterkeyhint="search" autocomplete="off" /></label>` +
     (source ? `<input type="hidden" name="source" value="${attr(source)}" />` : "") +
     (sort !== "added" ? `<input type="hidden" name="sort" value="${attr(sort)}" />` : "") +
     `</form>`;
-  const cards: CardOpts = { plays: sort === "plays" };
+  const cards: CardOpts = { plays: sort === "plays", heading: isHome ? "h3" : "h2" };
   if (recs?.items.length) cards.load = "lazy"; // the list starts low on the screen, the covers above it go first
   const list = data.items.length
     ? showGrid(data.items, cards) + pagination(data.page, data.pageSize, data.total, base)
     : emptyState("Žádný název neodpovídá", "Hledání projde i popisy a přepisy pořadů.", q ? { href: `/omnisearch?q=${encodeURIComponent(q)}`, label: `Hledat „${q}“ všude` } : TO_SHOWS);
   return {
-    title: programme ?? "Pořady",
+    title: paged(programme ?? "Pořady", page),
+    say: aloud(`${heading}, ${countShows(data.total)}`),
     html:
-      (isHome ? `<h1 class="vh">Pořady</h1><section class="narrow-only">${searchField("", { action: "/omnisearch", label: "Název, autor nebo téma" })}</section>` : "") +
+      (isHome ? `<h1 class="vh">Pořady</h1><section class="narrow-only">${searchField("", { action: "/omnisearch", name: "Hledat pořad", label: "Název, autor nebo téma" })}</section>` : "") +
       (isHome ? resumeSection() + recommendationsSection(recs?.items ?? [], recs?.total ?? 0) + selectionsSection(sels) : "") +
-      `<section><div class="head"><${level}>${esc(heading)}</${level}><span class="muted">${countShows(data.total)}</span></div>` +
+      `<section><div class="head"><${level}>${esc(heading)}</${level}><span class="muted">${spoken(countShows(data.total))}</span></div>` +
       `<div class="toolbar">${sortControl(sort, params)}` +
-      `<button class="icon-btn filter-toggle" type="button" aria-label="Filtrovat názvy" title="Filtrovat názvy" aria-expanded="${q ? "true" : "false"}" aria-controls="filter">${icon("search")}</button>${filter}</div>` +
+      `<button class="icon-btn filter-toggle" type="button" aria-label="Filtrovat názvy" aria-expanded="${q ? "true" : "false"}" aria-controls="filter">${tip("Filtrovat názvy", icon("search"))}</button>${filter}</div>` +
       `${list}</section>`,
   };
 }
@@ -308,22 +338,22 @@ function recommendationsSection(items: RecommendationItem[], total: number): str
   return (
     `<section aria-label="Co k poslechu"><div class="head"><h2>Co k poslechu</h2>` +
     (total > items.length ? `<a href="/co-k-poslechu">Všechna doporučení</a>` : "") +
-    `</div><div class="rail">${items.map((it, i) => showCard(it, { note: it.description, load: i < 2 ? "first" : "lazy" })).join("")}</div></section>`
+    `</div><ul class="rail" role="list">${items.map((it, i) => showCard(it, { note: it.description, load: i < 2 ? "first" : "lazy" })).join("")}</ul></section>`
   );
 }
 
 /** Cover, name and count of a selection or a category group. */
-function tile(href: string, t: { title: string; description: string | null; thumbnailUrl: string | null }, count: number): string {
+function tile(href: string, t: { title: string; description: string | null; thumbnailUrl: string | null }, count: number, h: "h2" | "h3"): string {
   return (
-    `<a class="tile" href="${attr(href)}">${cover(t.thumbnailUrl)}<h3>${esc(t.title)}</h3>` +
-    `<p>${t.description ? `${esc(t.description)}<br />` : ""}${countShows(count)}</p></a>`
+    `<li class="tile">${cover(t.thumbnailUrl)}<${h}><a href="${attr(href)}">${esc(t.title)}</a></${h}>` +
+    `${t.description ? `<p>${esc(t.description)}</p>` : ""}<p>${spoken(countShows(count))}</p></li>`
   );
 }
 
 function selectionsSection(sels: Awaited<ReturnType<typeof api.selections>>): string {
   if (!sels.length) return "";
-  const tiles = sels.map((s) => tile(`/vyber/${encodeURIComponent(s.slug)}`, s, s.itemCount)).join("");
-  return `<section aria-label="Výběry"><div class="head"><h2>Výběry</h2></div><div class="tiles">${tiles}</div></section>`;
+  const tiles = sels.map((s) => tile(`/vyber/${encodeURIComponent(s.slug)}`, s, s.itemCount, "h3")).join("");
+  return `<section aria-label="Výběry"><div class="head"><h2>Výběry</h2></div><ul class="tiles" role="list">${tiles}</ul></section>`;
 }
 
 /** Recency bucket for the all-page grouping (half-open ranges, newest-first). */
@@ -348,9 +378,9 @@ export async function recommendationsAllView(params: URLSearchParams): Promise<V
     groups.set(b, [...(groups.get(b) ?? []), it]);
   }
   const body = [...groups]
-    .map(([name, items]) => `<h2 class="subhead">${name}</h2><div class="show-grid">${items.map((it) => showCard(it, { note: it.description })).join("")}</div>`)
+    .map(([name, items]) => `<h2 class="subhead">${name}</h2><ul class="show-grid" role="list">${items.map((it) => showCard(it, { note: it.description })).join("")}</ul>`)
     .join("");
-  return { title, html: `<section>${pageHead(title)}${body}${pagination(res.page, res.pageSize, res.total, "/co-k-poslechu?")}</section>` };
+  return { title: paged(title, page), html: `<section>${pageHead(title)}${body}${pagination(res.page, res.pageSize, res.total, "/co-k-poslechu?")}</section>` };
 }
 
 /** Dedicated page for one selection — its shows in the usual card grid. */
@@ -359,21 +389,21 @@ export async function selectionView(slug: string): Promise<ViewResult> {
   if (!sel) return notFound("Výběr nenalezen");
   return {
     title: sel.title,
-    html: `<section>${pageHead(sel.title, { lead: stripHtml(sel.description), back: { href: "/", label: "Pořady" } })}${showGrid(sel.items)}</section>`,
+    html: `<section>${pageHead(sel.title, { lead: stripHtml(sel.description), back: { href: "/", label: "Pořady" } })}${showGrid(sel.items, { heading: "h2" })}</section>`,
   };
 }
 
 // ---- Kategorie ----
 
 function pagedShows(data: ListResult, base: string): string {
-  return showGrid(data.items) + pagination(data.page, data.pageSize, data.total, base);
+  return showGrid(data.items, { heading: "h2" }) + pagination(data.page, data.pageSize, data.total, base);
 }
 
 export async function programmeView(name: string): Promise<ViewResult> {
-  const page = new URLSearchParams(location.search).get("page");
-  const data = await api.shows({ programme: name, page: page ? Number(page) : 1 });
+  const page = Number(new URLSearchParams(location.search).get("page")) || 1;
+  const data = await api.shows({ programme: name, page });
   return {
-    title: name,
+    title: paged(name, page),
     html:
       `<section>${pageHead(name, { back: { href: "/programmes", label: "Kategorie" }, lead: countShows(data.total) })}` +
       `${pagedShows(data, `/programme/${encodeURIComponent(name)}?`)}</section>`,
@@ -382,19 +412,19 @@ export async function programmeView(name: string): Promise<ViewResult> {
 
 export async function programmesView(): Promise<ViewResult> {
   const [programmes, groups] = await Promise.all([api.programmes(), api.categoryGroups().catch((): CategoryGroup[] => [])]);
-  const tiles = groups.map((g) => tile(`/kategorie/${encodeURIComponent(g.slug)}`, g, g.showCount)).join("");
+  const tiles = groups.map((g) => tile(`/kategorie/${encodeURIComponent(g.slug)}`, g, g.showCount, "h2")).join("");
   // Alphabetical: people come here with a name in mind, the size is only a hint.
   const items = programmes
     .filter((p) => p.programme)
     .sort((a, b) => a.programme!.localeCompare(b.programme!, "cs"))
-    .map((p) => `<li><a href="/programme/${encodeURIComponent(p.programme!)}">${esc(p.programme)}<span>${formatCount(p.count)}</span></a></li>`)
+    .map((p) => `<li><a href="/programme/${encodeURIComponent(p.programme!)}">${esc(p.programme)}<span>${spoken(formatCount(p.count), `(${aloud(countShows(p.count))})`)}</span></a></li>`)
     .join("");
   return {
     title: "Kategorie",
     html:
       `<section>${pageHead("Kategorie")}` +
-      (tiles ? `<div class="tiles">${tiles}</div><h2 class="subhead">Všechny pořady podle názvu</h2>` : "") +
-      `<ul class="programme-list">${items}</ul></section>`,
+      (tiles ? `<ul class="tiles" role="list">${tiles}</ul><h2 class="subhead">Všechny pořady podle názvu</h2>` : "") +
+      `<ul class="programme-list" role="list">${items}</ul></section>`,
   };
 }
 
@@ -405,7 +435,7 @@ export async function categoryGroupView(slug: string, params: URLSearchParams): 
   if (!grp) return notFound("Kategorie nenalezena", { href: "/programmes", label: "Všechny kategorie" });
   const chips = grp.programmes.map((p) => `<a class="chip" href="/programme/${encodeURIComponent(p)}">${esc(p)}</a>`).join("");
   return {
-    title: grp.title,
+    title: paged(grp.title, page),
     html:
       `<section>${pageHead(grp.title, {
         back: { href: "/programmes", label: "Kategorie" },
@@ -424,7 +454,7 @@ function librarySwitch(active: string): string {
     { label: "Oblíbené", href: "/oblibene" },
     { label: "Stažené", href: "/stazene" },
   ];
-  return segments(items.map((i) => ({ ...i, active: i.href === active })), { cls: "seg--wide narrow-only" });
+  return segments("Moje", items.map((i) => ({ ...i, active: i.href === active })), { cls: "seg--wide narrow-only" });
 }
 
 function startOfToday(): number {
@@ -444,11 +474,12 @@ function historyRow(e: HistoryEntry): string {
   const listened = e.type === "listen";
   const t = splitTitle(e.title);
   const own = listened && e.idx !== "single" ? ownPartTitle(e.title, e.partTitle) : "";
-  const sub = dots([listened && e.idx != null && e.idx !== "single" && `${e.idx}. díl`, own, t.by, e.showName]);
+  const sub = factLine([listened && e.idx != null && e.idx !== "single" && `${e.idx}. díl`, own, t.by, e.showName]);
+  const at = formatTime(e.at);
   return (
-    `<li class="hist${listened ? " hist--listen" : ""}"><a href="/show/${encodeURIComponent(e.slug)}" title="${attr(e.title)}">` +
-    `${icon(listened ? "headphones" : "eye")}<span><strong>${esc(t.name)}</strong><small>${sub}</small><span class="vh">, ${listened ? "poslechnuto" : "zobrazeno"} v </span></span>` +
-    `<time>${formatTime(e.at)}</time></a></li>`
+    `<li class="hist${listened ? " hist--listen" : ""}">${icon(listened ? "headphones" : "eye")}` +
+    `<div><a href="/show/${encodeURIComponent(e.slug)}">${titleHtml(e.title)}</a><p>${sub}</p></div>` +
+    `<span class="hist__at">${spoken(at, `${listened ? "poslechnuto" : "zobrazeno"}, ${at}`)}</span></li>`
   );
 }
 
@@ -480,10 +511,11 @@ export async function historyView(params: URLSearchParams): Promise<ViewResult> 
       const day = dayHeading(e.at);
       days.set(day, [...(days.get(day) ?? []), e]);
     }
-    list = [...days].map(([day, rows]) => `<h2 class="hist__day">${esc(day)}</h2><ol>${rows.map(historyRow).join("")}</ol>`).join("");
+    list = [...days].map(([day, rows]) => `<h2 class="hist__day">${esc(day)}</h2><ol role="list">${rows.map(historyRow).join("")}</ol>`).join("");
   }
   return {
     title: "Naposledy",
+    say: aloud(countOf(items.length, "záznam", "záznamy", "záznamů")),
     html:
       `<section>${librarySwitch("/historie")}<div class="head head--library"><h1>Naposledy</h1></div>` +
       (all.length
@@ -502,12 +534,12 @@ function localNote(canClear: boolean, label: string, cls: string): string {
 export async function favouritesView(): Promise<ViewResult> {
   const favs = getFavourites();
   const body = favs.length
-    ? showGrid(favs.map((f) => ({ ...f, streamUrl: null })))
+    ? showGrid(favs.map((f) => ({ ...f, streamUrl: null })), { heading: "h2" })
     : emptyState("Zatím nic oblíbeného", "Pořady si uložíte hvězdičkou v seznamu nebo na stránce pořadu.", TO_SHOWS);
   return {
     title: "Oblíbené",
     html:
-      `<section>${librarySwitch("/oblibene")}<div class="head head--library"><h1>Oblíbené</h1>${favs.length ? `<span class="muted">${countShows(favs.length)}</span>` : ""}</div>` +
+      `<section>${librarySwitch("/oblibene")}<div class="head head--library"><h1>Oblíbené</h1>${favs.length ? `<span class="muted">${spoken(countShows(favs.length))}</span>` : ""}</div>` +
       `${body}${localNote(favs.length > 0, "Vymazat oblíbené", "fav-clear")}</section>`,
   };
 }
@@ -517,11 +549,11 @@ function savedCard(s: SavedShow): string {
   const t = splitTitle(s.title);
   const n = s.parts.length;
   return (
-    `<article class="show-card saved-card">${cover(s.artworkUrl, "show-card__art")}` +
-    `<div class="show-card__text"><h3 class="show-card__title"><a class="show-card__link" href="/show/${encodeURIComponent(s.slug)}" title="${attr(s.title)}">${esc(t.name)}</a></h3>` +
-    `<p class="show-card__meta">${dots([t.by, s.showName, n > 1 && countParts(n), fmtBytes(s.totalBytes)])}</p></div>` +
+    `<li class="show-card saved-card">${cover(s.artworkUrl, "show-card__art")}` +
+    `<div class="show-card__text"><h2 class="show-card__title">${showLink(s)}</h2>` +
+    `<p class="show-card__meta">${factLine([t.by, s.showName, n > 1 && countParts(n), fmtBytes(s.totalBytes)])}</p></div>` +
     `<div class="show-card__tools"><button class="pill show-card__badge" type="button" data-slug="${attr(s.slug)}" aria-label="${attr(`Přehrát: ${t.name}`)}">${icon("play")}<span>Přehrát</span></button>` +
-    `<button class="icon-btn offline-toggle" type="button" data-act="remove" data-slug="${attr(s.slug)}" aria-label="Odebrat ze stažených" title="Odebrat ze stažených">${icon("close")}</button></div></article>`
+    `<button class="icon-btn offline-toggle" type="button" data-act="remove" data-slug="${attr(s.slug)}" aria-label="${attr(`Odebrat ze stažených: ${t.name}`)}">${tip("Odebrat ze stažených", icon("close"))}</button></div></li>`
   );
 }
 
@@ -532,9 +564,9 @@ export async function savedShowsView(): Promise<ViewResult> {
   return {
     title: "Stažené",
     html:
-      `<section>${librarySwitch("/stazene")}<div class="head head--library"><h1>Stažené</h1>${shows.length ? `<span class="muted">${dots([countShows(shows.length), fmtBytes(total)])}</span>` : ""}</div>` +
+      `<section>${librarySwitch("/stazene")}<div class="head head--library"><h1>Stažené</h1>${shows.length ? `<span class="muted">${factLine([countShows(shows.length), fmtBytes(total)])}</span>` : ""}</div>` +
       (shows.length
-        ? `<div class="show-grid">${shows.map(savedCard).join("")}</div>`
+        ? `<ul class="show-grid" role="list">${shows.map(savedCard).join("")}</ul>`
         : emptyState("Zatím nic staženého", "Na stránce pořadu zvolte Stáhnout a přehrajete si ho i bez připojení.", TO_SHOWS)) +
       `</section>`,
   };
@@ -547,13 +579,13 @@ function searchHead(q: string, mode: "shows" | "transcripts"): string {
   const qs = q ? `?q=${encodeURIComponent(q)}` : "";
   const field =
     mode === "shows"
-      ? searchField(q, { action: "/omnisearch", label: "Název, autor nebo téma", button: true })
-      : searchField(q, { action: "/transcripts", label: "Co v pořadu zaznělo", button: true });
+      ? searchField(q, { action: "/omnisearch", name: "Hledat pořad", label: "Název, autor nebo téma", button: true })
+      : searchField(q, { action: "/transcripts", name: "Hledat v přepisech", label: "Co v pořadu zaznělo", button: true });
   return (
     `<section class="search-hero"><h1>Hledat</h1>` +
     (locked()
       ? ""
-      : segments([
+      : segments("Kde hledat", [
           { label: "Pořady", href: `/omnisearch${qs}`, active: mode === "shows" },
           { label: "V přepisech", href: `/transcripts${qs}`, active: mode === "transcripts" },
         ])) +
@@ -569,8 +601,12 @@ function suggestions(mode: "shows" | "transcripts"): string {
     mode === "shows"
       ? ["/omnisearch", ["Karel Čapek", "detektivka na večer", "pohádka o princezně", "příběhy z druhé světové války"]]
       : ["/transcripts", ["konec světa", "vánoční stromeček", "první láska", "emigrace"]];
-  return `<div class="chips" aria-label="Například">${items.map((i) => `<a class="chip" href="${path}?q=${encodeURIComponent(i)}">${esc(i)}</a>`).join("")}</div>`;
+  return `<div class="chips" role="group" aria-label="Například">${items.map((i) => `<a class="chip" href="${path}?q=${encodeURIComponent(i)}">${esc(i)}</a>`).join("")}</div>`;
 }
+
+/** The heading over results. It gets the focus, so it says how many there are as well. */
+const resultsHead = (text: string, n: number): string =>
+  `<div class="head"><h2>${spoken(text, `${text}, ${aloud(countShows(n))}`)}</h2><span class="muted" aria-hidden="true">${countShows(n)}</span></div>`;
 
 export async function omnisearchView(params: URLSearchParams): Promise<ViewResult> {
   const q = (params.get("q") ?? "").trim();
@@ -579,13 +615,13 @@ export async function omnisearchView(params: URLSearchParams): Promise<ViewResul
   let results = "";
   if (result?.items.length) {
     results =
-      `<section class="omni"><div class="head"><h2>Výsledky pro „${esc(q)}“</h2><span class="muted">${countShows(result.total)}</span></div>${showGrid(result.items, {}, "show-rows")}` +
+      `<section class="omni" data-focus>${resultsHead(`Výsledky pro „${q}“`, result.total)}${showGrid(result.items, {}, "show-rows")}` +
       (result.hasMore
         ? `<div class="load-more"><button type="button" class="btn btn--l" data-omni-more data-q="${attr(q)}" data-offset="${result.items.length}">Načíst další</button></div>`
         : "") +
       `</section>`;
   } else if (result) {
-    results = `<section>${emptyState(`Pro „${q}“ jsme nic nenašli`, "Zkuste jiná slova, jméno autora nebo jen část názvu.", { href: "/programmes", label: "Projít kategorie" })}</section>`;
+    results = `<section data-focus>${emptyState(`Pro „${q}“ jsme nic nenašli`, "Zkuste jiná slova, jméno autora nebo jen část názvu.", { href: "/programmes", label: "Projít kategorie" })}</section>`;
   }
   return { title: q ? `Hledání: ${q}` : "Vyhledávání", html: searchHead(q, "shows") + results };
 }
@@ -602,9 +638,9 @@ export function wireOmniMore(): void {
     const q = btn.dataset.q ?? "";
     const offset = Number(btn.dataset.offset) || 0;
     const grid = btn.closest(".omni")?.querySelector(".show-rows");
-    if (!q || !grid) return;
+    if (!q || !grid || btn.getAttribute("aria-busy") === "true") return;
     const label = btn.textContent;
-    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true"); // disabling it would take the focus away
     btn.textContent = "Načítám…";
     try {
       const res = await api.omnisearch(q, offset);
@@ -614,17 +650,21 @@ export function wireOmniMore(): void {
         Array.from(grid.querySelectorAll<HTMLAnchorElement>("a.show-card__link")).map((a) => a.getAttribute("href")),
       );
       const fresh = res.items.filter((s) => !shown.has(`/show/${encodeURIComponent(s.slug)}`));
+      const at = grid.children.length;
       grid.insertAdjacentHTML("beforeend", fresh.map((s) => showCard(s)).join(""));
+      grid.children[at]?.querySelector<HTMLElement>(".show-card__link")!.focus({ preventScroll: true });
+      announce(`Načteno: ${aloud(countShows(fresh.length))}`);
       if (res.hasMore) {
         btn.dataset.offset = String(offset + res.items.length);
-        btn.disabled = false;
         btn.textContent = label;
       } else {
         btn.closest(".load-more")?.remove();
       }
     } catch {
-      btn.disabled = false;
       btn.textContent = "Nepovedlo se, zkusit znovu";
+      announce(btn.textContent);
+    } finally {
+      btn.removeAttribute("aria-busy");
     }
   });
 }
@@ -634,9 +674,9 @@ function txResult(it: { show: ShowListItem; hits: TranscriptHit[] }): string {
   const s = it.show;
   const t = splitTitle(s.title);
   return (
-    `<article class="tx-result"><h3><a class="tx-result__title" href="/show/${encodeURIComponent(s.slug)}" title="${attr(s.title)}">${esc(t.name)}</a></h3>` +
-    `<p class="show-card__meta">${dots([t.by, s.showName, formatDay(s.publishedAt)])}</p>` +
-    `<div class="tx-hits">${it.hits.map((h) => txHit(s.slug, h, h.snippet)).join("")}</div></article>`
+    `<li><h3><a class="tx-result__title" href="/show/${encodeURIComponent(s.slug)}">${titleHtml(s.title)}</a></h3>` +
+    `<p class="show-card__meta">${factLine([t.by, s.showName, formatDay(s.publishedAt)])}</p>` +
+    `<ul class="tx-hits" role="list">${it.hits.map((h) => `<li class="tx-hit">${txHit(s, h, h.snippet)}</li>`).join("")}</ul></li>`
   );
 }
 
@@ -654,8 +694,8 @@ export async function transcriptSearchView(params: URLSearchParams): Promise<Vie
   const body = !result
     ? `<section><p class="lead">Prohledá, co v pořadech opravdu zaznělo. Klepnutím na úryvek se přehraje přesně to místo.</p></section>`
     : result.items.length
-      ? `<section><div class="head"><h2>Kde zaznělo „${esc(q)}“</h2><span class="muted">${countShows(result.items.length)}</span></div><div class="tx-results">${result.items.map(txResult).join("")}</div></section>`
-      : `<section>${emptyState(`„${q}“ v přepisech není`, "Přepsaná je zatím jen část archivu. Zkuste hledat v názvech a popisech.", { href: `/omnisearch?q=${encodeURIComponent(q)}`, label: "Hledat v pořadech" })}</section>`;
+      ? `<section data-focus>${resultsHead(`Kde zaznělo „${q}“`, result.items.length)}<ul class="tx-results" role="list">${result.items.map(txResult).join("")}</ul></section>`
+      : `<section data-focus>${emptyState(`„${q}“ v přepisech není`, "Přepsaná je zatím jen část archivu. Zkuste hledat v názvech a popisech.", { href: `/omnisearch?q=${encodeURIComponent(q)}`, label: "Hledat v pořadech" })}</section>`;
   return { title, html: searchHead(q, "transcripts") + body };
 }
 
@@ -666,8 +706,8 @@ export async function transcriptSearchView(params: URLSearchParams): Promise<Vie
 const MUJROZHLAS_SEARCH = "https://www.mujrozhlas.cz/vyhledavani?q=";
 function mujRozhlasLink(title: string): string {
   return (
-    `<a class="btn btn--l btn--strong" href="${attr(MUJROZHLAS_SEARCH + encodeURIComponent(title))}" target="_blank" rel="noopener noreferrer"` +
-    ` title="Otevře hledání na mujRozhlas.cz">Najít na mujRozhlas${icon("external")}</a>`
+    `<a class="btn btn--l btn--strong" href="${attr(MUJROZHLAS_SEARCH + encodeURIComponent(title))}" target="_blank" rel="noopener noreferrer">` +
+    `<span>Najít na mujRozhlas<span class="vh"> (otevře se nové okno)</span></span>${icon("external")}</a>`
   );
 }
 
@@ -683,6 +723,9 @@ function mainPlayBtn(show: ShowDetail, parts: { idx: string | number }[]): strin
   return `<button class="btn btn--l btn--play show-detail__badge" type="button" data-slug="${attr(show.slug)}" data-label="${attr(label)}">${icon("play")}<span>${esc(label)}</span></button>`;
 }
 
+/** A fact that stands apart from the one before it on the screen, and after a comma when it's read. */
+const nextFact = (text: string, said = aloud(text)): string => spoken(text, `, ${said}`);
+
 function partRow(show: ShowDetail, p: ShowDetail["parts"][number]): string {
   // Played state is read from localStorage at render time, so a reload shows the right rows
   // with no flash. The whole row plays (player.ts delegates clicks on .part--playable), which
@@ -692,17 +735,19 @@ function partRow(show: ShowDetail, p: ShowDetail["parts"][number]): string {
   const resumeAt = !played && prog && prog.t > 1 ? prog.t : 0;
   const canPlay = !!(p.audio?.streamable && p.audio.streamUrl);
   const own = ownPartTitle(show.title, p.title);
-  const left = resumeAt && p.durationSec && p.durationSec - resumeAt > 60 ? `zbývá ${formatLength(p.durationSec - resumeAt)}` : resumeAt ? `od ${formatDuration(resumeAt)}` : "";
+  const left =
+    resumeAt && p.durationSec && p.durationSec - resumeAt > 60
+      ? nextFact(`zbývá ${formatLength(p.durationSec - resumeAt)}`)
+      : resumeAt ? nextFact(`od ${formatDuration(resumeAt)}`, `od ${sayTimeFrom(resumeAt)}`) : "";
   const data = canPlay ? ` data-slug="${attr(show.slug)}" data-idx="${attr(String(p.idx))}"` : "";
   return (
     `<li class="part${played ? " part--played" : ""}${canPlay ? " part--playable" : ""}"${data}>` +
     (canPlay ? `<button class="icon-btn part__play" type="button" data-label="${attr(`Přehrát ${p.idx}. díl`)}" aria-label="${attr(`Přehrát ${p.idx}. díl`)}">${icon("play")}</button>` : "") +
     `<div class="part__body"><p class="part__title">${esc(own ? `${p.idx}. ${own}` : `${p.idx}. díl`)}</p><p class="part__meta">` +
-    (p.durationSec ? `<span>${formatLength(p.durationSec)}</span>` : "") +
-    (p.publishedAt ? `<span>${formatDay(p.publishedAt)}</span>` : "") +
+    `<span>${factLine([formatLength(p.durationSec), formatDay(p.publishedAt)])}</span>` +
     (left ? `<span class="part__resume">${left}</span>` : "") +
-    `<span class="part__check">${icon("check", "icon--s")}poslechnuto</span>` +
-    (canPlay ? "" : `<span class="part__wait">Zpracovává se</span>`) +
+    `<span class="part__check">${icon("check", "icon--s")}${nextFact("poslechnuto")}</span>` +
+    (canPlay ? "" : `<span class="part__wait">${nextFact("Zpracovává se")}</span>`) +
     `</p></div>` +
     (canPlay ? queueAddBtn(show, { hint: `Přidat ${p.idx}. díl do fronty`, idx: p.idx, partTitle: p.title ?? `${p.idx}. díl` }) : "") +
     `</li>`
@@ -746,12 +791,7 @@ export async function showView(slug: string): Promise<ViewResult> {
   const length = formatLength(show.parts.length ? show.durationSec : (single?.durationSec ?? show.durationSec));
   // "Český rozhlas" as the author says nothing, and the byline may already name the person.
   const people = show.people.map((p) => p.name).filter((n) => n !== "Český rozhlas" && n !== t.by);
-  const facts = [
-    show.showName && `<a href="/programme/${encodeURIComponent(show.showName)}">${esc(show.showName)}</a>`,
-    formatDate(show.publishedAt),
-    show.parts.length ? countParts(show.parts.length) : "",
-    length,
-  ].filter(Boolean);
+  const facts = [formatDate(show.publishedAt), show.parts.length ? countParts(show.parts.length) : "", length].filter(Boolean);
 
   const main = gated ? mujRozhlasLink(show.title) : playable.length ? mainPlayBtn(show, playable) : "";
   const note = gated
@@ -774,23 +814,23 @@ export async function showView(slug: string): Promise<ViewResult> {
       <article class="show">
         <div class="show__hero" data-artwork="${attr(show.artworkUrl ?? "")}">
           ${cover(show.artworkUrl, "show__cover", "first")}
-          <div class="show__facts">${facts.map((f) => `<span>${f}</span>`).join("")}</div>
+          <div class="show__facts">${show.showName ? `<span><a href="/programme/${encodeURIComponent(show.showName)}">${esc(show.showName)}</a></span>` : ""}${facts.map((f) => `<span>${nextFact(f)}</span>`).join("")}</div>
           <div class="show__head">
-            <h1>${t.by ? `<span class="show__by">${esc(t.by)}<span class="vh">: </span></span>` : ""}${esc(t.name)}</h1>
+            <h1>${t.by ? `<span aria-hidden="true"><span class="show__by">${esc(t.by)}</span>${esc(t.name)}</span><span class="say">${esc(`${t.by}: ${t.name}`)}</span>` : esc(t.name)}</h1>
             ${t.sub ? `<p class="show__sub">${esc(t.sub)}</p>` : ""}
           </div>
           <div class="show__tools">${main}<div class="actions">${actions}</div>${note ? `<p class="show__note">${note}</p>` : ""}${shareRow(show.slug)}</div>
         </div>
         <div class="show__body">
           ${desc || people.length ? `<div class="show__desc">${desc ? `<p>${esc(desc)}</p>` : ""}${people.length ? `<p class="muted">Autor: ${esc(people.join(", "))}</p>` : ""}</div>` : ""}
-          ${show.parts.length ? `<div><h2>${countParts(show.parts.length)}</h2><ol class="parts">${show.parts.map((p) => partRow(show, p)).join("")}</ol></div>` : ""}
-          ${hasTranscript && !gated ? `<div class="transcript"><button class="btn transcript-toggle" type="button" data-slug="${attr(show.slug)}" aria-expanded="false">${icon("transcript", "icon--s")}<span>Zobrazit přepis</span></button><div class="transcript-body" hidden></div></div>` : ""}
+          ${show.parts.length ? `<div><h2>${countParts(show.parts.length)}</h2><ol class="parts" role="list">${show.parts.map((p) => partRow(show, p)).join("")}</ol></div>` : ""}
+          ${hasTranscript && !gated ? `<div class="transcript" data-slug="${attr(show.slug)}"><button class="btn transcript-toggle" type="button" aria-expanded="false">${icon("transcript", "icon--s")}<span>Zobrazit přepis</span></button><div class="transcript-body" hidden></div></div>` : ""}
           ${techDetails(show)}
         </div>
       </article>
       <section class="similar" id="similar-mount" data-slug="${attr(show.slug)}" aria-busy="true">
         <h2>Podobné pořady</h2>
-        <div class="show-grid" id="similar-grid">${skeletonCards(6)}</div>
+        <ul class="show-grid" id="similar-grid" role="list">${skeletonCards(6)}</ul>
       </section>`,
   };
 }
@@ -818,8 +858,8 @@ function skeletonCards(n: number): string {
   return Array.from(
     { length: n },
     () =>
-      `<div class="show-card" aria-hidden="true"><div class="show-card__art"><div class="cover skel"></div></div>` +
-      `<div class="show-card__text"><div class="skel skel--line"></div><div class="skel skel--line skel--short"></div></div></div>`,
+      `<li class="show-card" aria-hidden="true"><div class="show-card__art"><div class="cover skel"></div></div>` +
+      `<div class="show-card__text"><div class="skel skel--line"></div><div class="skel skel--line skel--short"></div></div></li>`,
   ).join("");
 }
 
@@ -863,8 +903,8 @@ export function authView(params: URLSearchParams): ViewResult {
   return {
     title,
     html:
-      `<section class="auth"><h1>${title}</h1><form id="auth-form" autocomplete="off"><label for="auth-pw">Heslo</label>` +
-      `<span class="field"><input type="password" id="auth-pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="auth-err" /></span>` +
+      `<section class="auth"><h1>${title}</h1><form id="auth-form"><label for="auth-pw">Heslo</label>` +
+      `<span class="field"><input type="password" id="auth-pw" name="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" /></span>` +
       `<p class="auth-err" id="auth-err" role="alert" hidden>Heslo nesouhlasí, zkuste to znovu.</p>` +
       `<button class="btn btn--l btn--strong" type="submit">Odemknout</button></form></section>`,
   };

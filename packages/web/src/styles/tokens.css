@@ -140,12 +140,31 @@
   }
 }
 
-@media (min-width: 640px) {
+/* The system asks for more contrast: 7:1 for all text, 4.5:1 for lines, icons and ticks. */
+@media (prefers-contrast: more) {
+  @supports (color: light-dark(#000, #fff)) {
+    :root:is([data-theme], :not([data-theme])) {
+      --page: light-dark(#ffffff, #000000);
+      --raised: light-dark(#ffffff, #0a131a);
+      --text: light-dark(#000000, #ffffff);
+      --muted: light-dark(#26363f, #d5dee3);
+      --faint: light-dark(#4d616e, #a0afb8);
+      --line: light-dark(#4d616e, #a0afb8);
+      --action: light-dark(#96004f, #ffa3c4);
+      --action-hover: light-dark(#75003d, #ffbdd4);
+      --focus: light-dark(#004f75, #8fdcff);
+      --danger: light-dark(#8c0f12, #ffb3ae);
+    }
+  }
+}
+
+@media (min-width: 40em) {
   :root { --gutter: var(--s6); }
 }
 /* From here up: header navigation and a one-row player instead of tabs and a compact one.
-   `wide` in player.ts asks for the same 860px. */
-@media (min-width: 860px) {
+   `wide` in player.ts asks for the same width. All breakpoints are in em, 16 px each unless the
+   reader has set a larger text in the browser: then the layout for a narrower screen comes sooner. */
+@media (min-width: 53.75em) {
   :root {
     --gutter: var(--s8);
     --tabbar-h: 0px;

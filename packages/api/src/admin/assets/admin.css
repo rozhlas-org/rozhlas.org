@@ -11,15 +11,15 @@
 .site-header__brand + #theme-toggle { margin-left: auto; } /* logging in */
 .brand-note { color: var(--muted); font: 500 1rem/1.5rem var(--font-ui); }
 .tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); box-shadow: 0 -1px 0 var(--line); }
-@media (max-width: 399px) {
+@media (max-width: 24.9375em) {
   .site-header { gap: 0; }
   .site-header [href^="https:"] { display: none; } /* the pages have their own links to the site */
 }
-@media (max-width: 359px) {
+@media (max-width: 22.4375em) {
   .brand-note { display: none; }
   .tabbar a { font-size: 0.6875rem; }
 }
-@media (max-width: 639px) {
+@media (max-width: 39.9375em) {
   .wide-only { display: none; }
   .wide-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* still read out */
 }
@@ -58,7 +58,7 @@ section > h2 { margin-bottom: var(--s3); }
   .row:has(.row__link:hover) .row__link, .list > li:has(.row__link:hover) .row__link { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 0.2em; }
 }
 /* On a phone a row's state and buttons move under its text. */
-@media (max-width: 639px) {
+@media (max-width: 39.9375em) {
   .row { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: 0 var(--s3); align-items: start; }
   .row__end { grid-column: 2; min-height: 1.75rem; margin-right: calc(-1 * var(--s3)); }
   .row__end > .tag:first-child { margin-right: auto; }
@@ -70,7 +70,7 @@ section > h2 { margin-bottom: var(--s3); }
   .btn--take { width: 2.75rem; min-height: 2.75rem; padding: 0; }
   .rows--found .tag { justify-content: center; width: 2.75rem; height: 2.75rem; }
 }
-@media (min-width: 640px) { .row__end > .tag:first-child:not(:only-child) { width: 8.5rem; } }
+@media (min-width: 40em) { .row__end > .tag:first-child:not(:only-child) { width: 8.5rem; } }
 
 /* text rows: runs, queues, recordings */
 .list > li { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s1) var(--s4); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
@@ -91,7 +91,7 @@ section > h2 { margin-bottom: var(--s3); }
 .split + section, .split ~ section, section + footer { margin-top: var(--s12); }
 .split .row { grid-template-columns: 2.75rem minmax(0, 1fr); }
 .split .row > .cover { width: 2.75rem; }
-@media (min-width: 860px) { .split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s12); margin-top: var(--s12); } }
+@media (min-width: 53.75em) { .split { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s12); margin-top: var(--s12); } }
 
 .problems { margin-top: var(--s4); }
 .problems li { display: flex; gap: var(--s2); padding: var(--s2) 0; }
@@ -116,7 +116,7 @@ section > h2 { margin-bottom: var(--s3); }
 .figures dt { color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
 .figures dd { font: 700 1.5rem/2rem var(--font-title); }
 .figures dd span { display: block; color: var(--muted); font: 400 0.875rem/1.25rem var(--font-ui); }
-@media (min-width: 860px) { .figures { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 53.75em) { .figures { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 .table { width: 100%; border-collapse: collapse; text-align: left; }
 .table :is(th, td) { padding: var(--s2) var(--s4) var(--s2) 0; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: baseline; }
@@ -127,7 +127,7 @@ section > h2 { margin-bottom: var(--s3); }
 .table .num { padding-right: var(--s8); text-align: right; }
 .table td.num { color: var(--text); }
 /* on a phone a row is the source with its count, and below them the station with the last run */
-@media (max-width: 639px) {
+@media (max-width: 39.9375em) {
   .table, .table tbody { display: block; }
   .table thead { position: absolute; clip-path: inset(50%); }
   .table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name count" "station last"; column-gap: var(--s4); padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
@@ -182,7 +182,7 @@ fieldset, legend { min-width: 0; margin: 0; padding: 0; border: 0; }
 /* A selection or a category: what is in it beside what it's called. */
 .editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s10); }
 .editor__main > section + section { margin-top: var(--s10); }
-@media (min-width: 860px) {
+@media (min-width: 53.75em) {
   .editor { grid-template-columns: minmax(0, 1fr) 21rem; gap: var(--s12); align-items: start; }
   .editor__main { grid-area: 1 / 1; }
   .editor__side { grid-area: 1 / 2; }
@@ -192,7 +192,7 @@ fieldset, legend { min-width: 0; margin: 0; padding: 0; border: 0; }
 .subject > .cover { border-radius: var(--r-m); }
 .subject p { margin-top: var(--s1); font-size: 0.875rem; line-height: 1.25rem; }
 .subject .btn { margin-top: var(--s3); }
-@media (min-width: 640px) { .subject { grid-template-columns: 10rem minmax(0, 1fr); gap: var(--s6); } }
+@media (min-width: 40em) { .subject { grid-template-columns: 10rem minmax(0, 1fr); gap: var(--s6); } }
 
 .alert { display: flex; gap: var(--s2); margin-bottom: var(--s6); color: var(--danger); }
 

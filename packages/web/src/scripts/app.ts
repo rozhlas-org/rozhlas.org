@@ -21,8 +21,12 @@ import {
   showView,
   transcriptSearchView,
   wireOmniMore,
+  favHint,
   type ViewResult,
 } from "./views.ts";
+import { accessibilityView } from "./accessibility.ts";
+import { successor } from "./focus.ts";
+import { splitTitle } from "./format.ts";
 import { initOffline, mountOffline } from "./offline-ui.ts";
 import { wireAudioProgress } from "./progress.ts";
 import { clearHistory } from "./history.ts";
@@ -32,6 +36,7 @@ import { closePlayer, initPlayer, syncNowPlaying } from "./player.ts";
 import { followPlayer, mountResume, wireResume } from "./resume.ts";
 import { clearSearches, wireSearches } from "./searches.ts";
 import { calm } from "./motion.ts";
+import { announce, confirmed } from "./notice.ts";
 import { wireTranscript } from "./transcript.ts";
 import { initTheme } from "./theme.ts";
 import { initPwa } from "./pwa.ts";
@@ -61,6 +66,7 @@ async function resolve(): Promise<ViewResult> {
   if (path === "/co-k-poslechu") return recommendationsAllView(params);
   if (path === "/auth") return authView(params);
   if (path === "/stazene") return savedShowsView();
+  if (path === "/pristupnost") return accessibilityView();
 
   const show = path.match(/^\/show\/(.+)$/);
   if (show) return showView(decodeSeg(show[1]));
@@ -101,15 +107,22 @@ function markNav(): void {
   document.querySelector(".site-header .search")!.classList.toggle("is-off", ["/omnisearch", "/search", "/transcripts"].includes(path));
 }
 
-/** The link that was followed is gone. Keyboards and screen readers go on from the same control
- *  if the new view has it too (sorting, filters), or from the heading. */
-function moveFocus(control?: string): void {
-  const again = control && [...app.querySelectorAll<HTMLElement>("[data-stay]")].find((el) => el.textContent === control);
-  const target = again || app.querySelector("h1");
-  if (!target) return;
-  if (!again) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
+/** What was in focus is gone with the old view. Keyboards and screen readers go on from `el`, or
+ *  from the heading of the results or of the page. */
+function moveFocus(el?: HTMLElement | null): void {
+  const heading = app.querySelector<HTMLElement>("[data-focus] h2") ?? app.querySelector("h1");
+  if (heading) heading.tabIndex = -1;
+  (el ?? heading)?.focus({ preventScroll: true });
 }
+
+// A history entry keeps where its view was scrolled to and which link was followed from it, so
+// going back returns to both. The link is known by its address, and by its order when the view
+// has more of the same.
+interface Entry {
+  y?: number;
+  from?: [href: string, nth: number];
+}
+const linksTo = (href: string): HTMLElement[] => [...app.querySelectorAll<HTMLElement>("a")].filter((a) => a.getAttribute("href") === href);
 
 let shown = ""; // path of the view on screen
 
@@ -148,10 +161,18 @@ async function swap(paint: () => boolean): Promise<void> {
 }
 
 let token = 0;
-/** Draw the view for the current URL, scrolled to `y` (a place to come back to) or to the top.
- *  `control` is the text of the sort or filter link that caused it. */
-async function render(y = 0, control?: string): Promise<void> {
+interface Arrival {
+  /** Scrolled to here, a place to come back to; otherwise to the top. */
+  y?: number;
+  /** What gets the focus once the view is drawn, if it isn't the heading. */
+  focus?: () => HTMLElement | null | undefined;
+  /** The focus stays on the control that changed the view, so say what the view shows now. */
+  stay?: boolean;
+}
+/** Draw the view for the current URL. */
+async function render({ y = 0, focus, stay }: Arrival = {}): Promise<void> {
   const mine = ++token;
+  const slow = setTimeout(() => announce("Načítám…"), 1000);
   app.setAttribute("aria-busy", "true");
   closePlayer(false); // the phone's full screen would hide the new view
   markNav();
@@ -168,7 +189,8 @@ async function render(y = 0, control?: string): Promise<void> {
       return true;
     });
     if (mine !== token) return;
-    if (mine > 1) moveFocus(control); // not on the first load, where nobody has moved yet
+    if (mine > 1) moveFocus(focus?.()); // not on the first load, where nobody has moved yet
+    if (stay && view.say) announce(view.say);
     finishShow(); // tint the show page after its cover
     mountResume();
     void loadSimilar(); // lazily fill "Podobné pořady" if this view has the mount
@@ -178,36 +200,43 @@ async function render(y = 0, control?: string): Promise<void> {
     if (mine !== token) return;
     shown = "";
     app.innerHTML = `<section>${emptyState("Nepodařilo se načíst data", "Zkontrolujte připojení a zkuste to znovu. Stažené pořady hrají i bez něj.", { href: location.pathname + location.search, label: "Zkusit znovu" }, "h1")}</section>`;
+    document.title = "Nepodařilo se načíst — rozhlas.org";
+    if (mine > 1) moveFocus();
     console.error(err);
   } finally {
+    clearTimeout(slow);
     if (mine === token) app.removeAttribute("aria-busy");
   }
 }
 
-function navigate(url: string, control?: string) {
+/** Go to another view. `link` is what was followed, when it's in the present one. */
+function navigate(url: string, link?: HTMLAnchorElement) {
   const target = new URL(url, location.href);
   if (target.origin !== location.origin) {
     location.href = url;
     return;
   }
-  keepScroll();
+  const href = link?.getAttribute("href");
+  keepPlace(href ? [href, linksTo(href).indexOf(link!)] : undefined);
   document.querySelector<HTMLFormElement>(".site-header .search")!.reset(); // the query moves on with the view
   const next = target.pathname + target.search;
   // The same address again (a tab tapped twice, a retry) refreshes the view, it isn't a new step back.
   if (next === location.pathname + location.search) history.replaceState({}, "", next);
   else history.pushState({}, "", next);
-  void render(control ? scrollY : 0, control);
+  // Sorting or filtering changes the list under the control, so the page stays where it is.
+  if (!link?.hasAttribute("data-stay")) return void render();
+  const label = link.textContent;
+  void render({ y: scrollY, stay: true, focus: () => [...app.querySelectorAll<HTMLElement>("[data-stay]")].find((el) => el.textContent === label) });
 }
 
-// Views are drawn after a fetch, too late for the browser's own scroll restoration. So each
-// history entry keeps its position, and going back to a list ends where you left it.
+// Views are drawn after a fetch, too late for the browser's own scroll restoration.
 history.scrollRestoration = "manual";
 let scrollT: ReturnType<typeof setTimeout> | undefined;
-function keepScroll(): void {
+function keepPlace(from?: Entry["from"]): void {
   clearTimeout(scrollT);
   if (app.hasAttribute("aria-busy")) return; // on screen is still the view before this one
   try {
-    history.replaceState({ ...history.state, y: Math.round(scrollY) }, "");
+    history.replaceState({ y: Math.round(scrollY), from } satisfies Entry, "");
   } catch {
     /* Safari limits how often this may be called */
   }
@@ -216,10 +245,19 @@ window.addEventListener(
   "scroll",
   () => {
     clearTimeout(scrollT);
-    scrollT = setTimeout(keepScroll, 150);
+    scrollT = setTimeout(() => keepPlace((history.state as Entry | null)?.from), 150);
   },
   { passive: true },
 );
+
+/** A skip link: to the heading of the content, or to the player's main button. */
+function skipTo(href: string): void {
+  if (href === "#app") return moveFocus();
+  const player = document.getElementById("player")!;
+  const play = player.querySelector<HTMLButtonElement>("#player-toggle")!;
+  player.tabIndex = -1; // with nothing to play the button can't take the focus
+  (play.disabled ? player : play).focus({ preventScroll: true });
+}
 
 // Intercept internal link clicks.
 document.addEventListener("click", (e) => {
@@ -228,11 +266,14 @@ document.addEventListener("click", (e) => {
   if (!a) return;
   const href = a.getAttribute("href");
   if (!href || a.target === "_blank" || a.hasAttribute("download")) return;
+  if (href.startsWith("#")) {
+    e.preventDefault();
+    return skipTo(href);
+  }
   const url = new URL(href, location.href);
   if (url.origin !== location.origin) return; // external (e.g. IPFS gateway) — let it through
   e.preventDefault();
-  // Sorting or filtering changes the list under the control, so the page stays where it is.
-  navigate(url.pathname + url.search, a.hasAttribute("data-stay") ? a.textContent! : undefined);
+  navigate(url.pathname + url.search, app.contains(a) ? a : undefined);
 });
 
 // Intercept GET forms (header search + omnisearch) for SPA navigation.
@@ -250,6 +291,7 @@ document.addEventListener("submit", (e) => {
     } else {
       document.getElementById("auth-err")?.removeAttribute("hidden");
       input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", "auth-err"); // only now, a hidden text would be read too
       input.select();
       input.focus();
     }
@@ -272,7 +314,8 @@ document.addEventListener("submit", (e) => {
 
 window.addEventListener("popstate", () => {
   clearTimeout(scrollT); // its position belongs to the entry we've just left
-  void render((history.state as { y?: number } | null)?.y);
+  const { y, from } = (history.state ?? {}) as Entry;
+  void render({ y, focus: () => from && (linksTo(from[0])[from[1]] ?? linksTo(from[0])[0]) });
 });
 
 // The name filter waits behind an icon on a phone.
@@ -294,17 +337,20 @@ document.addEventListener("error", (e) => {
 // "Vymazat" of the history, the favourites and the past searches (two-step confirm, then re-render).
 document.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>(".history-clear, .fav-clear, .search-clear");
-  if (!btn) return;
-  if (btn.dataset.confirm === "1") {
-    if (btn.classList.contains("fav-clear")) clearFavourites();
-    else if (btn.classList.contains("search-clear")) clearSearches();
-    else clearHistory();
-    void render();
-  } else {
-    btn.dataset.confirm = "1";
-    btn.textContent = "Opravdu vymazat?";
-  }
+  if (!btn || !confirmed(btn)) return;
+  if (btn.classList.contains("fav-clear")) clearFavourites();
+  else if (btn.classList.contains("search-clear")) clearSearches();
+  else clearHistory();
+  announce("Vymazáno");
+  void render();
 });
+
+/** Draw a list again after `btn` took its item out of it. It stays where it was, and so does the
+ *  keyboard. */
+function redraw(btn: HTMLElement, sel: string): void {
+  const at = [...document.querySelectorAll(sel)].indexOf(btn);
+  void render({ y: scrollY, focus: () => successor(sel, at) });
+}
 
 // Save/unsave a show ("Oblíbené"). The button carries the card fields on data-*, so
 // no fetch. The star flips in place; on the Oblíbené page the card drops out.
@@ -328,14 +374,12 @@ document.addEventListener("click", (e) => {
     displays: Number(d.displays ?? "0"),
   });
   if (location.pathname.replace(/\/+$/, "") === "/oblibene") {
-    void render(scrollY); // no fetch, and the list stays where it was
-    return;
+    announce(`Odebráno z oblíbených: ${splitTitle(d.title ?? d.slug).name}`);
+    return redraw(btn, ".fav-toggle");
   }
   btn.setAttribute("aria-pressed", String(nowFav));
   setIcon(btn, nowFav ? "star-on" : "star");
-  const t = nowFav ? "Odebrat z oblíbených" : "Přidat do oblíbených";
-  btn.setAttribute("aria-label", t);
-  btn.setAttribute("title", t);
+  btn.querySelector("[title]")?.setAttribute("title", favHint(nowFav));
 });
 
 // (Play counting lives in player.ts now — it records once per track start using
@@ -356,7 +400,10 @@ wireTranscript();
 // PWA: register the app-shell service worker + opt-in install link.
 initPwa();
 // Offline downloads: the show page's "Stáhnout" control + Stažené removals.
-initOffline(() => void render(scrollY));
+initOffline((btn) => {
+  announce("Odebráno ze stažených");
+  redraw(btn, ".saved-card .offline-toggle");
+});
 // "Načíst další" on omnisearch — append the next page of results in place.
 wireOmniMore();
 
@@ -404,4 +451,4 @@ wireOmniMore();
   brand.addEventListener("contextmenu", (e) => e.preventDefault());
 })();
 
-void render((history.state as { y?: number } | null)?.y); // a reload stays in place too
+void render({ y: (history.state as Entry | null)?.y }); // a reload stays in place too

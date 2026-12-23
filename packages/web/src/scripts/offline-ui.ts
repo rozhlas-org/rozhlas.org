@@ -4,7 +4,9 @@
 
 import { api, type ShowDetail } from "./api.ts";
 import { locked } from "./auth.ts";
-import { icon } from "./icons.ts";
+import { refill } from "./focus.ts";
+import { icon, tip } from "./icons.ts";
+import { announce } from "./notice.ts";
 import * as off from "./offline.ts";
 
 const details = new Map<string, ShowDetail>(); // cached detail per slug (for the save action)
@@ -12,18 +14,22 @@ const aborters = new Map<string, AbortController>();
 
 function renderIdle(el: HTMLElement, bytes: number): void {
   const hint = bytes ? `Stáhnout pro poslech offline (${off.fmtBytes(bytes)})` : "Stáhnout pro poslech offline";
-  el.innerHTML = `<button class="action offline-toggle" type="button" data-act="save" aria-label="${hint}" title="${hint}">${icon("download")}<span>Stáhnout</span></button>`;
+  refill(el, `<button class="action offline-toggle" type="button" data-act="save" aria-label="${hint}">${tip(hint, `${icon("download")}<span>Stáhnout</span>`)}</button>`);
 }
 function renderSaved(el: HTMLElement, bytes: number): void {
-  el.innerHTML =
+  refill(
+    el,
     `<div class="offline-state">${icon("check", "icon--s")}<span>Staženo v tomto zařízení${bytes ? `, ${off.fmtBytes(bytes)}` : ""}</span>` +
-    `<button class="btn offline-toggle" type="button" data-act="remove">Odebrat</button></div>`;
+      `<button class="btn offline-toggle" type="button" data-act="remove">Odebrat<span class="vh"> ze stažených</span></button></div>`,
+  );
 }
 function renderProgress(el: HTMLElement): void {
-  el.innerHTML =
-    `<div class="offline-state"><div class="offline-progress"><span class="offline-progress__label">Stahuji 0 %</span>` +
-    `<div class="offline-progress__track"><div class="offline-progress__bar" style="width:0%"></div></div></div>` +
-    `<button class="btn offline-toggle" type="button" data-act="cancel">Zrušit</button></div>`;
+  refill(
+    el,
+    `<div class="offline-state"><div class="offline-progress" role="progressbar" aria-label="Stahování" aria-valuenow="0"><span class="offline-progress__label">Stahuji 0 %</span>` +
+      `<div class="offline-progress__track"><div class="offline-progress__bar" style="width:0%"></div></div></div>` +
+      `<button class="btn offline-toggle" type="button" data-act="cancel">Zrušit<span class="vh"> stahování</span></button></div>`,
+  );
 }
 
 /** Fill the detail page's offline control after the view renders (lazy, like Podobné). */
@@ -71,28 +77,30 @@ async function startSave(el: HTMLElement, slug: string): Promise<void> {
       onProgress: (done, total) => {
         const pct = total ? Math.min(99, Math.round((done / total) * 100)) : 0;
         if (bar) bar.style.width = `${pct}%`;
+        el.querySelector("[role=progressbar]")?.setAttribute("aria-valuenow", String(pct));
         if (lbl) lbl.textContent = `Stahuji ${pct} %`;
       },
     });
     aborters.delete(slug);
     renderSaved(el, (await off.getSavedShow(slug))?.totalBytes ?? 0);
+    announce("Staženo");
   } catch (err) {
     aborters.delete(slug);
     await off.removeShow(slug).catch(() => {}); // clear any partial download
     renderIdle(el, off.estimateBytes(detail));
-    if ((err as { name?: string })?.name !== "AbortError") {
-      const note = document.createElement("p");
-      note.className = "offline-err";
-      note.textContent = "Stažení se nepovedlo, možná došlo místo. Zkuste to znovu.";
-      el.appendChild(note);
-    }
+    if ((err as { name?: string })?.name === "AbortError") return announce("Stahování zrušeno");
+    const note = document.createElement("p");
+    note.className = "offline-err";
+    note.textContent = "Stažení se nepovedlo, možná došlo místo. Zkuste to znovu.";
+    el.appendChild(note);
+    announce(note.textContent);
   }
 }
 
 /** Install the delegated click handlers once at startup: the show page's control
  *  (.offline[data-slug] wrapper) and the remove button of a card on the Stažené page, which
- *  is redrawn by `onRemoved`. */
-export function initOffline(onRemoved: () => void): void {
+ *  `onRemoved` redraws. */
+export function initOffline(onRemoved: (btn: HTMLElement) => void): void {
   document.addEventListener("click", async (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>(".offline-toggle");
     if (!btn) return;
@@ -107,10 +115,11 @@ export function initOffline(onRemoved: () => void): void {
     } else if (act === "remove") {
       await off.removeShow(slug).catch(() => {});
       if (btn.closest(".saved-card")) {
-        onRemoved();
+        onRemoved(btn);
       } else if (wrap) {
         const detail = details.get(slug);
         renderIdle(wrap, detail ? off.estimateBytes(detail) : 0);
+        announce("Odebráno ze stažených");
         if (!detail) void mountOffline();
       }
     }
