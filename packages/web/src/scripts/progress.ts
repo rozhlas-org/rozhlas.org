@@ -72,14 +72,15 @@ export function lastPlayed(slug: string): LastPlayed | undefined {
   return lastBySlug.get(slug);
 }
 
-/** Take a show out of "Rozposlouchané", or put it back. The place in it stays. */
-export function putAway(slug: string, away: boolean): void {
-  const last = lastPlayed(slug);
-  if (!last) return;
+/** Take shows out of "Rozposlouchané", or put them back. The places in them stay. */
+export function putAway(slugs: string[], away: boolean): void {
   const s = readAll();
-  const p = s[`${slug}#${last.idx}`]!;
-  if (away) p.away = true;
-  else delete p.away;
+  for (const slug of slugs) {
+    const p = s[`${slug}#${lastPlayed(slug)?.idx}`];
+    if (!p) continue;
+    if (away) p.away = true;
+    else delete p.away;
+  }
   writeAll(s);
 }
 

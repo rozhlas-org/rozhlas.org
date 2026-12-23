@@ -1034,7 +1034,7 @@ export function initPlayer(showChanged: () => void): void {
     }
     const clearBtn = t.closest<HTMLButtonElement>(".queue__clear");
     if (clearBtn) {
-      if (!confirmed(clearBtn)) return;
+      if (!confirmed(e, clearBtn)) return;
       clearQueue();
       announce("Fronta je prázdná");
       queuePanel.querySelector<HTMLElement>(".queue__close")!.focus();

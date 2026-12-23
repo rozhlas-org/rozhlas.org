@@ -15,7 +15,8 @@ often in the dark. Many visitors are locked out of playback and only browse.
 
 - **Signature:** the tuning scale. In the player every tick is real time (a minute on a usual
   díl) and the needle is the position. The logo, app icon, empty states and missing covers use
-  the same motif. Nothing else is decorated.
+  the same motif, and so do the pictures of the categories: 13 ticks whose lengths draw the thing,
+  with the needle as its key part (`scripts/category-icons`). Nothing else is decorated.
 - **Colour:** neutrals tinted toward the brand cyan, one accent. Magenta (`--action`) is for
   playing and nothing else: the main play button, the needle, what is playing now. Other main
   buttons (search, unlock) are dark. Cyan stays in the logo. Yellow marks search matches. Covers
@@ -30,11 +31,16 @@ often in the dark. Many visitors are locked out of playback and only browse.
   the heard part filled in), or the díl you are on.
 - **Resuming** comes first on the home page ("Rozposlouchané"), without the show that is already
   in the player. The two trade places at once when another show starts. A row can be swiped away
-  or taken out with its ✕ (with a mouse it shows under it); that never deletes the place in the
-  recording, playing the show again brings the row back, and "Vrátit" undoes it.
+  or taken out with its ✕ (with a mouse it shows under it), and from two rows up "Odebrat vše" in
+  the heading's line takes out all of them, also those that didn't fit. That never deletes the
+  place in a recording, playing the show again brings its row back, and "Vrátit" undoes it.
+- **Clearing a list** asks in the button itself (`confirmed` in notice.ts): it turns dark and into
+  the question, in the same place, and the next press counts. Pressing elsewhere or Escape calls it
+  off; a double click or a key held down is one press. No dialogs.
 - **Past searches** drop down from a search field and are listed on the empty search page, in
   place of the examples. They stay in the browser and can be removed one by one or all at once.
-- **Messages** show in one line above the player (`notice`): a failure, or something to take back.
+- **Messages** show above the player (`notice`): a failure, or something to take back. They stay
+  long enough to be read, longer texts longer, and for a keyboard until it leaves them.
   What the eye can see anyway is only said to a screen reader (`announce`).
 - **Without a signal** the app opens and plays what is downloaded; there is no "offline mode" to
   turn on. A page that can't be loaded gives way to the list of what does play. What isn't on the
@@ -42,6 +48,8 @@ often in the dark. Many visitors are locked out of playback and only browse.
   itself again and nothing has to be pressed.
 - **A recording that stops coming** goes on by itself from the same place. Until then the player
   says "Čekám na připojení" and its button still pauses. After five minutes it gives up and says so.
+- **Silence that somebody wanted stays**, also when it was the phone that paused (headphones pulled
+  out, a call). When finding a show takes long, what was pressed last counts.
 - **A download** goes on by itself after an outage. When the app is closed, the díly that have come
   stay and the rest can be fetched later. It can be called off, and a removal taken back.
 - **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
@@ -84,7 +92,8 @@ anybody else. How it sounds was tried with Orca in Firefox and Chromium.
 ## Admin
 
 `packages/api/src/admin` wears the same design: it loads this site's `tokens.css` and `styles.css`
-and adds `assets/admin.css`. A change of the site's styles shows there after the API is rebuilt.
+and adds `assets/admin.css`; the theme button runs this site's `theme.ts`. A change of any of them
+shows there after the API is rebuilt, so look at the admin as well.
 
 - **The overview** answers one question first: is everything running? Problems are named with a
   link to where they are solved. The last 24 hours are drawn on the tuning scale, a tick per run.

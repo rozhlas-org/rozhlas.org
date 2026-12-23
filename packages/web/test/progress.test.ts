@@ -92,14 +92,24 @@ test("lastPlayed: the most recent part and how many are finished", () => {
 
 test("put away: the place in the show stays, and it can come back", () => {
   seed("s", { 1: { t: 0, done: true, at: 100 }, 2: { t: 42, done: false, at: 200 } });
-  putAway("s", true);
+  putAway(["s"], true);
   expect(lastPlayed("s")).toMatchObject({ idx: "2", t: 42, away: true });
   expect(resumeStartIndex("s", parts(1, 2))).toBe(1);
-  putAway("s", false);
+  putAway(["s"], false);
   expect(lastPlayed("s")).toMatchObject({ idx: "2", t: 42 });
   expect(lastPlayed("s")!.away).toBeUndefined();
-  putAway("unknown", true); // nothing was played: nothing to mark
+  putAway(["unknown"], true); // nothing was played: nothing to mark
   expect(Object.keys(JSON.parse(mem[NS]!))).toEqual(["s#1", "s#2"]);
+});
+
+test("put away several shows at once and take them back", () => {
+  const before = { "a#1": { t: 0, done: true, at: 100 }, "a#2": { t: 42, done: false, at: 200 }, "b#single": { t: 7, done: false, at: 300 }, "c#1": { t: 5, done: false, at: 50 } };
+  mem[NS] = JSON.stringify(before);
+  putAway(["b", "a", "unknown"], true);
+  expect(["a", "b", "c"].map((s) => lastPlayed(s)!.away)).toEqual([true, true, undefined]);
+  expect(lastPlayed("a")).toMatchObject({ idx: "2", t: 42 }); // the díl played last is marked, its place stays
+  putAway(["b", "a", "unknown"], false);
+  expect(JSON.parse(mem[NS]!)).toEqual(before);
 });
 
 test("leaving a recording saves the exact place, and playing it again ends being away", () => {
@@ -112,7 +122,7 @@ test("leaving a recording saves the exact place, and playing it again ends being
   leave(0.5); // not started yet
   expect(lastPlayed("s")).toBeUndefined();
   leave(50.4);
-  putAway("s", true);
+  putAway(["s"], true);
   leave(51.5);
   expect(lastPlayed("s")).toMatchObject({ t: 51.5, done: false, dur: 100 });
   expect(lastPlayed("s")!.away).toBeUndefined();
