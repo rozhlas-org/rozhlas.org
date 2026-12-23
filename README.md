@@ -26,7 +26,7 @@ scripts/     # dev/smoke/verify scripts
 ## Run with Docker (full stack)
 ```bash
 cp .env.example .env        # fill in secrets; .env is gitignored
-docker compose up --build   # web · worker · redis · ipfs(kubo)
+docker compose up --build   # web · worker · transcriber · redis · ipfs(kubo)
 ```
 - API + health: http://localhost:3000/healthz
 - Job dashboard: http://localhost:3000/admin/jobs
@@ -58,7 +58,8 @@ bun run worker        # processes the pipeline queues
 
 ## Status
 **Phase 4 complete** — AI omnisearch on top of Phases 0–2:
-- **Vector search**: shows embedded into **sqlite-vec**; `/api/omnisearch?q=` and the
+- **Vector search**: shows and transcript chunks embedded into SQLite (**sqlite-vec** distance
+  functions: 1-bit shortlist → exact re-rank, `core/src/db/vec.ts`); `/api/omnisearch?q=` and the
   `/omnisearch` page take a natural-language request → intent → semantic KNN merged with
   keyword FTS (hybrid ranking). Embedding happens in the `index` pipeline stage; backfill
   via `bun run scripts/embed-backfill.ts`.

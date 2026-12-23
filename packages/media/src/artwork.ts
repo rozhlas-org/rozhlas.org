@@ -9,13 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { createLogger } from "@rozhlas/core";
+import { SourceGoneError } from "./errors.ts";
 
 const log = createLogger("media:artwork");
 
 const USER_AGENT = "rozhlas-org-bot/0.1 (+https://github.com/rozhlas-org/rozhlas.org)";
 // Reuse the audio staging dir; the worker deletes the temp file right after pin.
 const STAGING_DIR = process.env.AUDIO_STAGING_DIR ?? join(tmpdir(), "rozhlas-audio");
-const MAX_BYTES = 25 * 1024 * 1024; // refuse absurd source images (decompression-bomb guard)
+const MAX_BYTES = 100 * 1024 * 1024; // some originals are 40 MB; sharp itself caps the pixel count
 const EDGE = 400; // square thumbnail edge — covers the grid (~240px) and detail (320px)
 const QUALITY = 80;
 
@@ -47,6 +48,7 @@ export async function makeThumbnail(url: string, idHint: string, opts: Thumbnail
   const timer = setTimeout(() => ac.abort(), opts.timeoutMs ?? 30_000);
   try {
     const res = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal: ac.signal });
+    if (res.status === 404 || res.status === 410) throw new SourceGoneError(`artwork download failed: ${res.status}`);
     if (!res.ok) throw new Error(`artwork download failed: ${res.status}`);
     const declared = Number(res.headers.get("content-length")) || 0;
     if (declared > MAX_BYTES) throw new Error(`artwork too large: ${declared} bytes`);

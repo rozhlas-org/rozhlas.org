@@ -24,6 +24,13 @@ const sqlite = new Database(databaseFile, { create: true });
 sqlite.exec("PRAGMA journal_mode = WAL;");
 sqlite.exec("PRAGMA foreign_keys = ON;");
 sqlite.exec("PRAGMA busy_timeout = 5000;");
+// The DB sits on spinning disks. With the default synchronous=FULL every autocommit waits
+// for an fsync (~20 ms) — a play beacon stalled the API's event loop and a crawl that
+// touched 200 shows took 30 s. NORMAL syncs only at WAL checkpoints: a power cut may lose
+// the last few commits, never corrupt the file.
+sqlite.exec("PRAGMA synchronous = NORMAL;");
+sqlite.exec("PRAGMA cache_size = -65536;"); // 64 MB per connection (default 2 MB)
+sqlite.exec("PRAGMA temp_store = MEMORY;");
 
 // Load the sqlite-vec extension so vector search is available on this connection
 // (best-effort — the app still runs without it; only omnisearch needs it).

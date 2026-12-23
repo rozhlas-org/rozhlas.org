@@ -3,12 +3,11 @@ import {
   createLogger,
   db,
   schema,
-  ensureChunkVecTable,
-  resetChunkVecTable,
+  sqlite,
+  clearChunkEmbeddings,
   upsertChunkEmbedding,
   knnChunks,
   type ChunkKnnHit,
-  resetShowTranscriptVecTable,
   recomputeShowTranscriptEmbedding,
 } from "@rozhlas/core";
 import type { EmbeddingProvider } from "./types.ts";
@@ -17,10 +16,10 @@ const log = createLogger("embeddings:transcript");
 const { transcriptChunks, showTranscriptEmbeddings } = schema;
 
 /**
- * Embed transcript chunks into the chunk vector store (`vec_chunks`). Embeds only
+ * Embed transcript chunks into the chunk vector store. Embeds only
  * not-yet-embedded chunks (`embed_model IS NULL`) — scope to one transcript via
  * `transcriptId`, or pass `force` to re-embed all. If the active model differs
- * from what's stored, `vec_chunks` is rebuilt and every chunk re-embedded.
+ * from what's stored, the store is cleared and every chunk re-embedded.
  */
 export async function embedTranscriptChunks(
   provider: EmbeddingProvider,
@@ -35,15 +34,11 @@ export async function embedTranscriptChunks(
 
   let force = opts.force ?? false;
   if (modelChanged) {
-    log.warn("chunk embedding model changed — rebuilding vec_chunks", { to: provider.id });
-    resetChunkVecTable(provider.dims);
+    log.warn("chunk embedding model changed — re-embedding every chunk", { to: provider.id });
+    clearChunkEmbeddings(); // also the per-show vectors pooled from the chunks
     await db.update(transcriptChunks).set({ embedModel: null });
-    // pooled per-show transcript vectors derive from the chunks — invalidate them too.
-    resetShowTranscriptVecTable(provider.dims);
     await db.delete(showTranscriptEmbeddings);
     force = true;
-  } else {
-    ensureChunkVecTable(provider.dims);
   }
 
   const cols = { id: transcriptChunks.id, text: transcriptChunks.text };
@@ -66,13 +61,17 @@ export async function embedTranscriptChunks(
       batch.map((r) => r.text),
       "document",
     );
-    for (let j = 0; j < batch.length; j++) {
-      upsertChunkEmbedding(batch[j]!.id, vecs[j]!);
-      await db
-        .update(transcriptChunks)
-        .set({ embedModel: provider.id })
-        .where(eq(transcriptChunks.id, batch[j]!.id));
-    }
+    sqlite
+      .transaction(() => {
+        for (let j = 0; j < batch.length; j++) {
+          upsertChunkEmbedding(batch[j]!.id, vecs[j]!);
+          db.update(transcriptChunks)
+            .set({ embedModel: provider.id })
+            .where(eq(transcriptChunks.id, batch[j]!.id))
+            .run();
+        }
+      })
+      .immediate();
     done += batch.length;
     log.info("embedded chunk batch", { done, total: rows.length });
   }

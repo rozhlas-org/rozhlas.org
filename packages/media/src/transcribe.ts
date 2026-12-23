@@ -36,17 +36,12 @@ export interface TranscribeOpts {
   timeoutMs?: number;
 }
 
-/** True when transcription is configured (a Python with faster-whisper is set). */
-export function transcriptionEnabled(): boolean {
-  return !!config.WHISPER_PYTHON;
-}
-
-async function download(url: string, dest: string, signal?: AbortSignal): Promise<void> {
+export async function download(url: string, dest: string, signal?: AbortSignal): Promise<void> {
   const res = await fetch(url, { headers: { "user-agent": USER_AGENT }, signal });
   if (!res.ok || !res.body) throw new Error(`audio download failed: ${res.status}`);
   const writer = Bun.file(dest).writer();
   try {
-    for await (const chunk of res.body as AsyncIterable<Uint8Array>) writer.write(chunk);
+    for await (const chunk of res.body as AsyncIterable<Uint8Array>) await writer.write(chunk);
   } finally {
     await writer.end();
   }

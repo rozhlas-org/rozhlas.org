@@ -3,6 +3,10 @@ import { config, createLogger } from "@rozhlas/core";
 
 const log = createLogger("ipfs");
 
+// A Kubo that accepts the connection but never answers would hold a worker slot forever.
+const ADD_TIMEOUT_MS = 5 * 60_000;
+const VERIFY_TIMEOUT_MS = 60_000;
+
 export interface AddResult {
   cid: string;
   size: number;
@@ -28,7 +32,7 @@ export class IpfsClient {
     form.append("file", Bun.file(path), basename(path));
 
     const url = `${this.apiUrl}/api/v0/add?cid-version=1&pin=true&quieter=true`;
-    const res = await fetch(url, { method: "POST", body: form });
+    const res = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(ADD_TIMEOUT_MS) });
     if (!res.ok) {
       throw new Error(`ipfs add failed: ${res.status} ${await res.text()}`);
     }
@@ -55,6 +59,7 @@ export class IpfsClient {
   async verifyStreamable(cid: string): Promise<VerifyResult> {
     const res = await fetch(this.gatewayFor(cid), {
       headers: { Range: "bytes=0-0" },
+      signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
     });
     const streamable = res.status === 206 || res.status === 200;
     const totalFromRange = res.headers

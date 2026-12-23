@@ -14,7 +14,6 @@ export const QUEUE_NAMES = [
   "ipfs-add",
   "ipfs-verify",
   "index",
-  "transcribe",
   "embed-transcript",
   "groq-backfill",
 ] as const;
@@ -47,8 +46,6 @@ export interface JobData {
   "ipfs-add": { audioFileId: number; tempPath: string; retryMissing?: boolean };
   "ipfs-verify": { audioFileId: number };
   index: { showId: number };
-  // Transcribe a pinned audio file (faster-whisper) → store transcript + chunks.
-  transcribe: { audioFileId: number };
   // Embed a transcript's chunks (Voyage) into the chunk vector store.
   "embed-transcript": { transcriptId: number };
   // Repeatable self-paced tick: transcribe one newest-first file via Groq (no payload).

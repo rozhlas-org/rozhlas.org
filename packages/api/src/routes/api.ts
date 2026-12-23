@@ -22,6 +22,10 @@ import { transcriptSearch } from "../transcript-search.ts";
 
 const SORTS = new Set<SortKey>(["added", "plays", "alpha"]);
 
+// The catalogue changes a few times a day: the browser may reuse a response for a minute, and
+// show an older one while it refetches — so going back to a list or a show is instant.
+const CATALOGUE_CACHE = "public, max-age=60, stale-while-revalidate=600";
+
 export const apiRoutes = new Hono();
 
 apiRoutes.get("/", (c) =>
@@ -63,12 +67,14 @@ apiRoutes.get("/shows", async (c) => {
     page: page ? Number(page) : undefined,
     pageSize: pageSize ? Number(pageSize) : undefined,
   });
+  c.header("Cache-Control", CATALOGUE_CACHE);
   return c.json(result);
 });
 
 apiRoutes.get("/shows/:slug", async (c) => {
   const show = await getShowBySlug(c.req.param("slug"));
   if (!show) return c.json({ error: "not found" }, 404);
+  c.header("Cache-Control", CATALOGUE_CACHE);
   return c.json(show);
 });
 
@@ -107,7 +113,10 @@ apiRoutes.get("/search", async (c) => {
   return c.json({ query: q, ...result });
 });
 
-apiRoutes.get("/programmes", async (c) => c.json(await listProgrammes()));
+apiRoutes.get("/programmes", async (c) => {
+  c.header("Cache-Control", CATALOGUE_CACHE);
+  return c.json(await listProgrammes());
+});
 apiRoutes.get("/sources", async (c) => c.json(await listSources()));
 // Bulk URL list consumed by the static sitemap build (web/src/pages/sitemap.xml.ts).
 apiRoutes.get("/sitemap-urls", async (c) => c.json(await sitemapUrls()));

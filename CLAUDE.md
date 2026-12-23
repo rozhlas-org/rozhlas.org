@@ -23,7 +23,7 @@ now; AI natural-language "omnisearch" later.
   a `MediaSource` (manifest URL + headers), not a file. Static → `fetch`+`cheerio`;
   JS-rendered → Playwright (installed on this machine via gstack). Respect robots.txt,
   rate-limit, identify the crawler.
-- **Deploy:** Docker Compose on this server (web · worker · redis · ipfs · sqlite vol).
+- **Deploy:** Docker Compose on this server (web · worker · transcriber · redis · ipfs · sqlite vol).
 - **AI (later):** Voyage AI embeddings + `sqlite-vec`; Claude `claude-opus-4-8` for
   query-understanding only (Anthropic has no embeddings endpoint). Never hardcode another
   provider for embeddings without revisiting PLAN §9.

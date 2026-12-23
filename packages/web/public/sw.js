@@ -1,5 +1,5 @@
 // rozhlas.org service worker. App shell: network-first for navigations (never
-// stale after a deploy), cache-first for immutable hashed assets + fonts. Offline
+// stale after a deploy), cache-first for immutable hashed assets (fonts too). Offline
 // audio: gateway requests the player marked `?offline=1` (CID saved on this device)
 // are served from the IndexedDB blob saved by offline.ts (range-capable via
 // blob.slice). All other gateway traffic bypasses the SW. The API is never cached.
@@ -10,7 +10,6 @@
 // half-broken) cache could stick forever. Falls back to the literal in dev.
 const CACHE = "rozhlas-shell-__BUILD__";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
-const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
 // --- offline audio: read the blob the page stored in IndexedDB (same DB as offline.ts) ---
 const ODB = "rozhlas-offline";
@@ -107,11 +106,6 @@ self.addEventListener("fetch", (e) => {
   // The API is dynamic + cross-origin — never cache.
   if (url.hostname === "api.rozhlas.org") return;
 
-  // Google Fonts (cross-origin, versioned URLs) — cache-first.
-  if (FONT_HOSTS.includes(url.hostname)) {
-    e.respondWith(cacheFirst(req));
-    return;
-  }
   if (url.origin !== self.location.origin) return;
 
   // Navigations (deep routes resolve via 404.html → the same shell): network-first,

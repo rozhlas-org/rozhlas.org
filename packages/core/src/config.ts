@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+/** "true"/"1" → on. (z.coerce.boolean() would read the string "false" as true.) */
+const flag = z
+  .string()
+  .default("")
+  .transform((v) => v === "true" || v === "1");
+
 /**
  * Centralised, validated configuration. Reads from the process environment
  * (Bun auto-loads `.env`). Fails fast with a readable error if something is off.
@@ -59,35 +65,37 @@ const EnvSchema = z.object({
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_MODEL: z.string().default("claude-haiku-4-5"),
 
-  // --- Transcription (faster-whisper via a Python subprocess) ---
-  // Path to a Python that has faster-whisper installed (e.g. a venv). If unset,
-  // the transcribe stage is disabled (jobs no-op) so the rest of the pipeline runs.
+  // --- Local transcription (faster-whisper, in the `transcriber` container) ---
+  // Path to a Python that has faster-whisper installed (e.g. a venv).
   WHISPER_PYTHON: z.string().optional(),
-  WHISPER_MODEL: z.string().default("large-v3"),
-  // Drain ALL pinned audio without a transcript on boot (the historical backfill).
-  // Off by default: on this CPU that's ~year of grinding — meant for a GPU/Groq
-  // batch. Steady-state (new shows) is queued from ipfs-verify regardless.
-  TRANSCRIBE_BACKFILL: z.coerce.boolean().default(false),
-  // CPU threads for whisper. Kept below nproc by default so transcription doesn't
-  // starve the scraper/worker/IPFS on the shared box.
+  // turbo = large-v3 with a cut-down decoder: ~2.3x realtime on 4 threads of this CPU, where
+  // the full large-v3 managed ~0.9x on 8 (docs/plans/transcripts-analysis.md).
+  WHISPER_MODEL: z.string().default("large-v3-turbo"),
   WHISPER_THREADS: z.coerce.number().int().positive().default(4),
+  // Transcribe audio added within this many days; older files are the backlog.
+  TRANSCRIBE_NEW_DAYS: z.coerce.number().positive().default(14),
+  // Also work through the backlog (thousands of hours — months of CPU).
+  TRANSCRIBE_BACKFILL: flag,
   // Target characters per embedded/indexed transcript chunk (~350-400 tokens).
   TRANSCRIPT_CHUNK_CHARS: z.coerce.number().int().positive().default(1500),
 
   // --- Groq free-tier backfill (newest-first; see docs/plans/groq-free-backfill.md) ---
   GROQ_API_KEY: z.string().optional(),
   GROQ_BASE_URL: z.string().url().default("https://api.groq.com/openai/v1"),
-  GROQ_STT_MODEL: z.string().default("whisper-large-v3"),
+  // In order of preference. The free tier meters each model on its own.
+  GROQ_STT_MODELS: z
+    .string()
+    .default("whisper-large-v3,whisper-large-v3-turbo")
+    .transform((v) => v.split(",").map((m) => m.trim()).filter(Boolean)),
   // Master switch for the paced backfill consumer.
-  GROQ_BACKFILL_ENABLED: z.coerce.boolean().default(false),
-  // Self-pacing ceiling, under Groq free's 7,200 audio-sec/hour. Headroom (6,000)
-  // absorbs the edge mismatch between our window and Groq's accounting → fewer 429s.
-  GROQ_AUDIO_SECONDS_PER_HOUR: z.coerce.number().int().positive().default(6000),
-  // Rolling-24h ceiling, kept well under Groq free's ~28,800 audio-sec/day (8 h) cap.
-  // ~70% leaves headroom so a continuous backlog sweep stays in bounds instead of
-  // maxing the daily limit every day (which is what gets a free account ToS-flagged).
-  GROQ_AUDIO_SECONDS_PER_DAY: z.coerce.number().int().positive().default(20000),
-  // After a 429, pause the whole backfill this long (ms) instead of retrying each tick.
+  GROQ_BACKFILL_ENABLED: flag,
+  // Per-model ceilings, under the free tier's 1,800 audio-sec/hour (cut from 7,200 in December
+  // 2026; a longer file is refused outright, so it is left to local whisper).
+  GROQ_AUDIO_SECONDS_PER_HOUR: z.coerce.number().int().positive().default(1750),
+  // The cap is 7,200 a day (only the 429 message says so). ~70 % of it leaves headroom instead
+  // of maxing it out every day (what gets a free account flagged).
+  GROQ_AUDIO_SECONDS_PER_DAY: z.coerce.number().int().positive().default(5000),
+  // After a 429 without a retry-after, pause that model this long (ms).
   GROQ_COOLDOWN_MS: z.coerce.number().int().positive().default(300_000),
   // Transcode each file to 16 kHz mono and skip if still above this (free upload cap is 25 MB).
   GROQ_MAX_UPLOAD_MB: z.coerce.number().positive().default(24),

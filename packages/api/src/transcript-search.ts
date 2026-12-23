@@ -1,4 +1,13 @@
-import { createLogger, db, schema, searchTerms, sqlite, toFtsQuery, type ChunkKnnHit } from "@rozhlas/core";
+import {
+  createLogger,
+  db,
+  schema,
+  searchTerms,
+  sqlite,
+  stripSubtitleCredits,
+  toFtsQuery,
+  type ChunkKnnHit,
+} from "@rozhlas/core";
 import { eq, inArray } from "drizzle-orm";
 import { embedQuery } from "./query-embed.ts";
 import { ftsMatchAsync, knnChunksAsync } from "./vec-pool.ts";
@@ -91,7 +100,7 @@ export async function transcriptLegs(
       endSec: ci.endSec,
       transcriptId: ci.transcriptId,
       partIdx: ci.partIdx,
-      text: ci.text,
+      text: stripSubtitleCredits(ci.text),
     });
   }
   return {
@@ -209,7 +218,7 @@ export async function transcriptSearch(
   const byShow = new Map<number, Hit[]>();
   for (const r of rows) {
     const arr = byShow.get(r.showId) ?? [];
-    arr.push({ startSec: r.startSec, endSec: r.endSec, transcriptId: r.transcriptId, text: r.text, partIdx: r.partIdx, score: scores.get(r.id) ?? 0 });
+    arr.push({ startSec: r.startSec, endSec: r.endSec, transcriptId: r.transcriptId, text: stripSubtitleCredits(r.text), partIdx: r.partIdx, score: scores.get(r.id) ?? 0 });
     byShow.set(r.showId, arr);
   }
 

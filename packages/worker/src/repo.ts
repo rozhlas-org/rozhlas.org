@@ -1,16 +1,10 @@
-import { and, desc, eq, isNull, isNotNull, notInArray } from "drizzle-orm";
-import { db, schema, showSlug, slugify, cleanDescription } from "@rozhlas/core";
+import { and, desc, eq, gte, isNull, isNotNull, lte, notInArray, sql } from "drizzle-orm";
+import { db, schema } from "@rozhlas/core";
 import { enqueue } from "@rozhlas/jobs";
-import type { ScrapedShow, ScrapedPart } from "@rozhlas/scrapers";
 
 const {
   shows,
-  showParts,
   audioFiles,
-  people,
-  showPeople,
-  categories,
-  showCategories,
   artworks,
   sources,
   scrapeRuns,
@@ -50,18 +44,6 @@ export async function upsertSource(key: string, title: string, schedule?: string
     .onConflictDoUpdate({ target: sources.key, set: { title, schedule, transcribe } });
 }
 
-/** Does this audio file's source allow transcription? (per-source opt-out, default on) */
-export async function sourceTranscribes(audioFileId: number): Promise<boolean> {
-  const [row] = await db
-    .select({ transcribe: sources.transcribe })
-    .from(audioFiles)
-    .innerJoin(shows, eq(shows.id, audioFiles.showId))
-    .innerJoin(sources, eq(sources.key, shows.sourceKey))
-    .where(eq(audioFiles.id, audioFileId))
-    .limit(1);
-  return row?.transcribe ?? true; // unknown source → default to transcribing
-}
-
 export async function touchSourceRun(key: string) {
   await db.update(sources).set({ lastRunAt: new Date() }).where(eq(sources.key, key));
 }
@@ -79,6 +61,14 @@ export async function startScrapeRun(sourceKey: string): Promise<number> {
     .values({ sourceKey, startedAt: new Date(), status: "running" })
     .returning({ id: scrapeRuns.id });
   return row!.id;
+}
+
+/** Close runs a previous worker process left open (it was stopped mid-crawl). */
+export async function closeInterruptedRuns(): Promise<void> {
+  await db
+    .update(scrapeRuns)
+    .set({ status: "error", error: "interrupted (worker restarted)", finishedAt: new Date() })
+    .where(eq(scrapeRuns.status, "running"));
 }
 
 /** Close a scrape_runs row with the outcome counts (the "last run diff"). */
@@ -99,138 +89,9 @@ export async function finishScrapeRun(
     .where(eq(scrapeRuns.id, runId));
 }
 
-export interface UpsertShowResult {
-  showId: number;
-  /** True when the show already exists under a *different* source (a station
-   *  mirror) and was left untouched — the caller should skip its audio. */
-  mirrored?: boolean;
-}
-
-/** Insert or update a show by (sourceKey, sourceId). */
-export async function upsertShow(
-  sourceKey: string,
-  s: ScrapedShow,
-): Promise<UpsertShowResult> {
-  // Cross-source dedup: a rozhlas node-id is globally unique across stations, so
-  // the same sourceId under a different source is the same content (e.g. a fairy
-  // tale airing on both Dvojka `pohadka` and `junior-pribehy`). Keep whichever
-  // source scraped it first; skip the mirror to avoid duplicate catalog rows and
-  // redundant audio acquisition.
-  const [mirror] = await db
-    .select({ id: shows.id, sourceKey: shows.sourceKey })
-    .from(shows)
-    .where(eq(shows.sourceId, s.sourceId))
-    .limit(1);
-  if (mirror && mirror.sourceKey !== sourceKey) {
-    return { showId: mirror.id, mirrored: true };
-  }
-
-  const slug = showSlug(s.title, sourceKey, s.sourceId);
-  // Denormalize díl titles so full-text search matches within a part's title.
-  const partsText =
-    s.parts?.map((p) => p.title?.trim()).filter(Boolean).join(" \n ") || null;
-  const values = {
-    sourceKey,
-    sourceId: s.sourceId,
-    slug,
-    title: s.title,
-    description: cleanDescription(s.description) || null,
-    showName: s.showName,
-    publishedAt: s.publishedAt,
-    durationSec: s.durationSec,
-    language: s.language ?? "cs",
-    rawJson: s.raw ? JSON.stringify(s.raw) : undefined,
-    partsText,
-  };
-  const [row] = await db
-    .insert(shows)
-    .values(values)
-    .onConflictDoUpdate({
-      target: [shows.sourceKey, shows.sourceId],
-      set: {
-        title: values.title,
-        description: values.description,
-        showName: values.showName,
-        publishedAt: values.publishedAt,
-        durationSec: values.durationSec,
-        rawJson: values.rawJson,
-        partsText: values.partsText,
-        updatedAt: new Date(),
-      },
-    })
-    .returning({ id: shows.id });
-
-  const showId = row!.id;
-  if (s.people?.length) await attachPeople(showId, s.people);
-  if (s.categories?.length) await attachCategories(showId, s.categories);
-  if (s.artworkUrl) await upsertArtwork(showId, s.artworkUrl);
-  return { showId };
-}
-
-async function attachPeople(showId: number, list: { name: string; role?: string }[]) {
-  for (const p of list) {
-    const [row] = await db
-      .insert(people)
-      .values({ name: p.name })
-      .onConflictDoUpdate({ target: people.name, set: { name: p.name } })
-      .returning({ id: people.id });
-    await db
-      .insert(showPeople)
-      .values({ showId, personId: row!.id, role: p.role ?? null })
-      .onConflictDoNothing();
-  }
-}
-
-async function attachCategories(showId: number, list: string[]) {
-  for (const name of list) {
-    const key = slugify(name) || name;
-    const [row] = await db
-      .insert(categories)
-      .values({ key, title: name })
-      .onConflictDoUpdate({ target: categories.key, set: { title: name } })
-      .returning({ id: categories.id });
-    await db
-      .insert(showCategories)
-      .values({ showId, categoryId: row!.id })
-      .onConflictDoNothing();
-  }
-}
-
-// Dedup an artwork pin while it's pending/active; remove on completion so a
-// later source change can re-pin (otherwise the completed job would block it).
-const artworkJobOpts = (id: number) => ({ jobId: `art-${id}`, removeOnComplete: true });
-
-async function upsertArtwork(showId: number, sourceUrl: string) {
-  const existing = await db
-    .select({ id: artworks.id, sourceUrl: artworks.sourceUrl, ipfsCid: artworks.ipfsCid })
-    .from(artworks)
-    .where(and(eq(artworks.showId, showId), eq(artworks.role, "cover")))
-    .limit(1);
-
-  let artworkId: number;
-  let needsPin: boolean;
-  if (existing.length) {
-    const prev = existing[0]!;
-    artworkId = prev.id;
-    if (prev.sourceUrl !== sourceUrl) {
-      // Source image changed → the pinned thumbnail is stale; reset and re-pin.
-      await db
-        .update(artworks)
-        .set({ sourceUrl, ipfsCid: null, width: null, height: null })
-        .where(eq(artworks.id, artworkId));
-      needsPin = true;
-    } else {
-      needsPin = !prev.ipfsCid;
-    }
-  } else {
-    const [row] = await db
-      .insert(artworks)
-      .values({ showId, sourceUrl, role: "cover" })
-      .returning({ id: artworks.id });
-    artworkId = row!.id;
-    needsPin = true;
-  }
-  if (needsPin) await enqueue("acquire-artwork", { artworkId }, artworkJobOpts(artworkId));
+/** Queue a cover pin; a no-op while one for the same cover is already waiting or running. */
+export function enqueueArtwork(artworkId: number) {
+  return enqueue("acquire-artwork", { artworkId }, { deduplication: { id: `art-${artworkId}` } });
 }
 
 export async function getArtwork(id: number) {
@@ -240,6 +101,10 @@ export async function getArtwork(id: number) {
 
 export async function setArtworkCid(id: number, ipfsCid: string, width: number, height: number) {
   await db.update(artworks).set({ ipfsCid, width, height }).where(eq(artworks.id, id));
+}
+
+export async function forgetArtworkSource(id: number) {
+  await db.update(artworks).set({ sourceUrl: null }).where(eq(artworks.id, id));
 }
 
 /** Reuse an already-pinned thumbnail when another row shares the same source image. */
@@ -258,68 +123,8 @@ export async function enqueuePendingArtworks(): Promise<number> {
     .select({ id: artworks.id })
     .from(artworks)
     .where(and(isNull(artworks.ipfsCid), isNotNull(artworks.sourceUrl)));
-  for (const r of rows) {
-    await enqueue("acquire-artwork", { artworkId: r.id }, artworkJobOpts(r.id));
-  }
+  for (const r of rows) await enqueueArtwork(r.id);
   return rows.length;
-}
-
-export interface AudioUpsertResult {
-  audioFileId: number;
-  needsAcquire: boolean;
-}
-
-/** Upsert one audio_files row for a show (or a specific part); idempotent. */
-async function upsertAudioRow(
-  showId: number,
-  media: { kind: string; url: string },
-  partId: number | null,
-): Promise<AudioUpsertResult> {
-  const cond =
-    partId == null
-      ? and(eq(audioFiles.showId, showId), isNull(audioFiles.partId))
-      : and(eq(audioFiles.showId, showId), eq(audioFiles.partId, partId));
-  const existing = await db
-    .select({ id: audioFiles.id, ipfsCid: audioFiles.ipfsCid })
-    .from(audioFiles)
-    .where(cond)
-    .limit(1);
-
-  if (existing.length) {
-    const row = existing[0]!;
-    await db
-      .update(audioFiles)
-      .set({ manifestUrl: media.url, manifestKind: media.kind })
-      .where(eq(audioFiles.id, row.id));
-    return { audioFileId: row.id, needsAcquire: row.ipfsCid == null };
-  }
-
-  const [row] = await db
-    .insert(audioFiles)
-    .values({ showId, partId, manifestUrl: media.url, manifestKind: media.kind })
-    .returning({ id: audioFiles.id });
-  return { audioFileId: row!.id, needsAcquire: true };
-}
-
-/** Single-audio show (podcasts). */
-export function upsertAudio(showId: number, media: { kind: string; url: string }) {
-  return upsertAudioRow(showId, media, null);
-}
-
-/** Upsert a part (díl) and its audio; returns the part's audio status. */
-export async function upsertPart(
-  showId: number,
-  part: ScrapedPart,
-): Promise<AudioUpsertResult> {
-  const [row] = await db
-    .insert(showParts)
-    .values({ showId, idx: part.idx, title: part.title, durationSec: part.durationSec, publishedAt: part.publishedAt })
-    .onConflictDoUpdate({
-      target: [showParts.showId, showParts.idx],
-      set: { title: part.title, durationSec: part.durationSec, publishedAt: part.publishedAt, updatedAt: new Date() },
-    })
-    .returning({ id: showParts.id });
-  return upsertAudioRow(showId, part.media, row!.id);
 }
 
 export async function getAudio(audioFileId: number) {
@@ -411,10 +216,25 @@ export async function transcriptShowId(transcriptId: number): Promise<number | n
   return r?.showId ?? null;
 }
 
-/** Queue transcription for every pinned, streamable audio that has no transcript yet. */
-export async function enqueuePendingTranscripts(): Promise<number> {
-  const rows = await db
-    .select({ id: audioFiles.id })
+/**
+ * The newest-broadcast pinned audio without a transcript. Order MATCHES the main page's
+ * "Nejnovější" — publishedAt DESC, then createdAt, then id.
+ */
+export async function nextUntranscribed(opts: {
+  /** Audio ids to pass over (claimed or recently failed — see holds.ts). */
+  exclude?: number[];
+  /** Only files of at most this length (Groq's per-request limit). */
+  maxSec?: number;
+  /** Only audio added to the archive since then (undefined = the whole backlog). */
+  addedSince?: Date;
+}) {
+  const [row] = await db
+    .select({
+      id: audioFiles.id,
+      showId: audioFiles.showId,
+      cid: sql<string>`${audioFiles.ipfsCid}`,
+      durationSec: audioFiles.durationSec,
+    })
     .from(audioFiles)
     .leftJoin(transcripts, eq(transcripts.audioFileId, audioFiles.id))
     .innerJoin(shows, eq(shows.id, audioFiles.showId))
@@ -425,39 +245,11 @@ export async function enqueuePendingTranscripts(): Promise<number> {
         eq(audioFiles.streamable, true),
         isNull(transcripts.id),
         eq(sources.transcribe, true), // skip sources opted out of transcription
+        opts.exclude?.length ? notInArray(audioFiles.id, opts.exclude) : undefined,
+        opts.maxSec !== undefined ? lte(audioFiles.durationSec, opts.maxSec) : undefined,
+        opts.addedSince ? gte(audioFiles.createdAt, opts.addedSince) : undefined,
       ),
-    );
-  for (const r of rows) {
-    await enqueue("transcribe", { audioFileId: r.id }, { jobId: `tx-${r.id}`, removeOnComplete: true });
-  }
-  return rows.length;
-}
-
-/**
- * The single newest-broadcast untranscribed pinned audio (for the Groq backfill
- * cursor). Order MATCHES the main page's "Nejnovější" — publishedAt DESC, then
- * createdAt, then id. `exclude` skips in-session deferrals (oversized/failed).
- */
-export async function nextUntranscribedByDate(exclude: number[] = []) {
-  const conds = [
-    isNotNull(audioFiles.ipfsCid),
-    eq(audioFiles.streamable, true),
-    isNull(transcripts.id),
-    eq(sources.transcribe, true),
-  ];
-  if (exclude.length) conds.push(notInArray(audioFiles.id, exclude));
-  const [row] = await db
-    .select({
-      id: audioFiles.id,
-      showId: audioFiles.showId,
-      cid: audioFiles.ipfsCid,
-      durationSec: audioFiles.durationSec,
-    })
-    .from(audioFiles)
-    .leftJoin(transcripts, eq(transcripts.audioFileId, audioFiles.id))
-    .innerJoin(shows, eq(shows.id, audioFiles.showId))
-    .innerJoin(sources, eq(sources.key, shows.sourceKey))
-    .where(and(...conds))
+    )
     .orderBy(desc(shows.publishedAt), desc(shows.createdAt), desc(audioFiles.id))
     .limit(1);
   return row ?? null;

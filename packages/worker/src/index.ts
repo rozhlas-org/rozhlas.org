@@ -2,6 +2,7 @@ import { Worker, type Job, type Processor } from "bullmq";
 import { createLogger } from "@rozhlas/core";
 import { connection, QUEUE_NAMES, type QueueName } from "@rozhlas/jobs";
 import { buildProcessors } from "./processors.ts";
+import { closeInterruptedRuns } from "./repo.ts";
 import { setupSchedules } from "./scheduler.ts";
 
 const log = createLogger("worker");
@@ -9,14 +10,11 @@ const log = createLogger("worker");
 const processors = await buildProcessors();
 
 const concurrency: Partial<Record<QueueName, number>> = {
-  // ffmpeg stream-copy is light CPU + I/O-bound; the box has 8 cores, so run more
-  // in parallel to drain the acquire backlog (a hung job self-heals via the watchdog).
-  "acquire-audio": 6,
+  // One ffmpeg pulls hundreds of segments; six at once drew 429s from the radio's CDN.
+  // Three still clear a day's new audio in minutes.
+  "acquire-audio": 3,
   "acquire-artwork": 4,
   "ipfs-add": 4,
-  // whisper already uses WHISPER_THREADS cores per job — run ONE at a time so
-  // transcription doesn't oversubscribe the CPU and starve the other services.
-  transcribe: 1,
   "embed-transcript": 2,
   // Single self-pacing consumer — the audio-seconds/hour rate gate is the ceiling,
   // not parallelism; concurrency 1 keeps the rate window race-free.
@@ -37,6 +35,8 @@ function fallback(name: QueueName): Processor {
     return { unhandled: name };
   };
 }
+
+await closeInterruptedRuns(); // before this process can start a run of its own
 
 const workers = QUEUE_NAMES.map((name) => {
   const w = new Worker(name, processors[name] ?? fallback(name), {

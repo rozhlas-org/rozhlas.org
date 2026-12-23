@@ -22,7 +22,8 @@ CREATE TRIGGER IF NOT EXISTS shows_fts_ad AFTER DELETE ON shows BEGIN
   VALUES ('delete', old.id, old.title, old.description, old.show_name, old.parts_text);
 END;
 
-CREATE TRIGGER IF NOT EXISTS shows_fts_au AFTER UPDATE ON shows BEGIN
+CREATE TRIGGER IF NOT EXISTS shows_fts_au
+AFTER UPDATE OF title, description, show_name, parts_text ON shows BEGIN
   INSERT INTO shows_fts(shows_fts, rowid, title, description, show_name, parts_text)
   VALUES ('delete', old.id, old.title, old.description, old.show_name, old.parts_text);
   INSERT INTO shows_fts(rowid, title, description, show_name, parts_text)
@@ -40,6 +41,19 @@ DROP TABLE IF EXISTS shows_fts;
 `;
 
 /**
+ * Swap an UPDATE trigger that fires on every column for the column-scoped one, so counting a
+ * play or marking a chunk embedded no longer re-indexes its text. In one transaction: another
+ * process may be writing, and a row updated between the two statements would miss the index.
+ */
+function scopeUpdateTrigger(sqlite: Database, name: string, ddl: string): void {
+  const cur = sqlite.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name) as
+    | { sql: string }
+    | undefined;
+  if (!cur || /AFTER UPDATE OF/i.test(cur.sql)) return;
+  sqlite.exec(`BEGIN IMMEDIATE; DROP TRIGGER ${name}; ${ddl} COMMIT;`);
+}
+
+/**
  * Create the FTS table + triggers, and rebuild from existing rows only when the index
  * is new (or was reset for a column change) or `force` is set. The triggers keep an
  * existing index in sync, and a full rebuild of the 3 GB DB takes minutes — run on
@@ -54,6 +68,7 @@ export function ensureSearchIndex(sqlite: Database, force = false): void {
     .map((r) => (r as { name: string }).name);
   const stale = cols.length > 0 && !cols.includes("parts_text");
   if (stale) sqlite.exec(RESET_SQL);
+  scopeUpdateTrigger(sqlite, "shows_fts_au", FTS_SQL);
   sqlite.exec(FTS_SQL);
   if (force || stale || !cols.length) sqlite.exec("INSERT INTO shows_fts(shows_fts) VALUES('rebuild');");
 }
@@ -78,7 +93,8 @@ CREATE TRIGGER IF NOT EXISTS transcript_fts_ad AFTER DELETE ON transcript_chunks
   INSERT INTO transcript_fts(transcript_fts, rowid, text) VALUES ('delete', old.id, old.text);
 END;
 
-CREATE TRIGGER IF NOT EXISTS transcript_fts_au AFTER UPDATE ON transcript_chunks BEGIN
+CREATE TRIGGER IF NOT EXISTS transcript_fts_au
+AFTER UPDATE OF text ON transcript_chunks BEGIN
   INSERT INTO transcript_fts(transcript_fts, rowid, text) VALUES ('delete', old.id, old.text);
   INSERT INTO transcript_fts(rowid, text) VALUES (new.id, new.text);
 END;
@@ -88,6 +104,7 @@ END;
  *  the index is new or `force` is set (triggers keep it in sync — see ensureSearchIndex). */
 export function ensureTranscriptIndex(sqlite: Database, force = false): void {
   const exists = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = 'transcript_fts'").get();
+  scopeUpdateTrigger(sqlite, "transcript_fts_au", TRANSCRIPT_FTS_SQL);
   sqlite.exec(TRANSCRIPT_FTS_SQL);
   if (force || !exists) sqlite.exec("INSERT INTO transcript_fts(transcript_fts) VALUES('rebuild');");
 }

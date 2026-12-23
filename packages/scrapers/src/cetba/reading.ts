@@ -48,7 +48,7 @@ export function parseReadingPage(
     const link = dash ?? hls;
     if (!link?.url) continue;
     parts.push({
-      idx: p.part ? Number(p.part) : i + 1,
+      idx: Number(p.part) || i + 1,
       title: p.title ? decodeEntities(p.title) : undefined,
       durationSec: p.duration,
       publishedAt: p.since ? new Date(p.since) : undefined,

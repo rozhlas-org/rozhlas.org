@@ -81,22 +81,8 @@ services:
       # /tmp. A worker restart between acquire-audio and ipfs-add must not orphan
       # the staged file (otherwise ipfs-add fails ENOENT). Cleared after each pin.
       AUDIO_STAGING_DIR: /data/staging
-      # Transcription (faster-whisper). Steady-state only: new shows are
-      # transcribed as they arrive; the ~13k backlog stays parked unless
-      # TRANSCRIBE_BACKFILL=true (that's the off-box GPU/Groq job).
-      # Local CPU whisper DISABLED: large-v3 on this 4-core box pegs ~4 cores per
-      # file, starving the worker event loop so BullMQ can't renew job locks
-      # (cascading "Missing lock"/stalled failures across all queues). Transcription
-      # is handled off-box: Groq steady-state (newest arrivals) + GPU backfill.
-      # Re-enable only with a hard concurrency cap if ever needed.
-      # WHISPER_PYTHON: /opt/whisper-venv/bin/python
-      WHISPER_MODEL: large-v3
-      WHISPER_THREADS: "4"
-      # large-v3 (~3GB) caches here on first use — a bind on the big /home volume.
-      HF_HOME: /models
     volumes:
       - ./data:/data
-      - /home/whisper-models:/models
     depends_on:
       redis:
         condition: service_healthy
@@ -104,6 +90,23 @@ services:
         condition: service_started
       web:
         condition: service_healthy # web applies migrations before going healthy
+
+  # Local whisper for new audio that Groq's free tier doesn't cover (over half an hour long, or
+  # over the daily quota). Its own container because whisper takes every core it is given —
+  # inside `worker` it starved BullMQ's event loop. Here it is capped at half the CPU and yields
+  # to everything else. The old backlog stays parked unless TRANSCRIBE_BACKFILL=true.
+  # Turn it off: docker compose stop transcriber
+  transcriber:
+    extends:
+      service: worker
+    command: ["bun", "run", "packages/worker/src/transcriber.ts"]
+    environment:
+      WHISPER_PYTHON: /opt/whisper-venv/bin/python
+      HF_HOME: /models # the model (~1.6 GB) downloads here on first use
+    volumes:
+      - /home/whisper-models:/models
+    cpus: 4
+    cpu_shares: 64 # the other services have the default 1024
 
 volumes:
   redis-data:
