@@ -604,7 +604,8 @@ form[role="search"] { position: relative; }
 .show__tools .share .btn { background: none; }
 .show__tools .share [aria-pressed="true"] { background: var(--on-tint); color: var(--text); }
 
-.show__body { display: grid; gap: var(--s6); margin-top: var(--s6); }
+/* the column keeps to the screen; left to itself it grows to hold every díl above a transcript */
+.show__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); margin-top: var(--s6); }
 .show__desc { max-width: 68ch; text-wrap: pretty; }
 .show__body h2 { margin-bottom: var(--s2); }
 .tech { color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
