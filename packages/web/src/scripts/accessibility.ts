@@ -4,8 +4,6 @@
 import { locked } from "./auth.ts";
 import type { ViewResult } from "./views.ts";
 
-const ISSUES = "https://github.com/rozhlas-org/rozhlas.org/issues";
-
 const block = (title: string, items: (string | false)[]): string =>
   `<h2>${title}</h2><ul role="list">${items.filter(Boolean).map((i) => `<li>${i}</li>`).join("")}</ul>`;
 
@@ -37,11 +35,11 @@ export function accessibilityView(): ViewResult {
         "Světlý nebo tmavý motiv zvolíte tlačítkem v záhlaví, jinak se řídí systémem.",
         "Web respektuje větší písmo, vyšší kontrast a omezení pohybu nastavené v systému nebo v prohlížeči.",
       ]) +
-      block("Co zatím není dobré", [
-        plays && "Přepisy píše počítač. Jsou v nich chyby, nepoznáte z nich, kdo mluví, a má je jen část pořadů.",
-        "Názvy a popisy přebíráme od Českého rozhlasu, včetně zkratek a překlepů.",
-        "Obálky nemají slovní popis. Název pořadu stojí vždy vedle nich.",
-      ]) +
-      `<h2>Něco vám nejde ovládat?</h2><p>Napište nám, na které stránce to je a jaký odečítač a prohlížeč používáte: <a href="${ISSUES}">hlášení chyb na GitHubu</a>. Je k tomu potřeba účet na GitHubu.</p></section>`,
+      (plays
+        ? block("Co zatím není dobré", [
+            "Přepisy píše počítač. Jsou v nich chyby, nepoznáte z nich, kdo mluví, a má je jen část pořadů.",
+          ])
+        : "") +
+      `</section>`,
   };
 }
