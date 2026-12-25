@@ -41,6 +41,7 @@ import {
 } from "./queue.ts";
 import { logListen } from "./history.ts";
 import { wireRescue, type Rescue } from "./rescue.ts";
+import { playSilence, prepareSilence } from "./silence.ts";
 import { locked } from "./auth.ts";
 
 interface Track {
@@ -360,9 +361,11 @@ function pkey(slug: string, idx: string | number): string {
 
 /** Go to a place in the recording, also in one that hasn't come yet or has stopped coming. */
 function goTo(sec: number): void {
+  const again = wanted && isOver(); // what follows is still on its way
   rescue.moveTo(sec);
   keepPlace(audio, sec);
   if (audio.duration) showPosition(sec, audio.duration); // a recording that broke down doesn't tell
+  if (again) play();
 }
 
 // The listener wants it to play. The element's own `paused` doesn't tell: it's also true when a
@@ -395,6 +398,7 @@ function playOn(): void {
 function pause(): void {
   choice = null;
   ranOn = 0;
+  playSilence(false); // before the recording: Chrome keeps on the lock screen what is paused last
   audio.pause();
   halt();
 }
@@ -422,9 +426,16 @@ async function reachable(tries: number, signal: AbortSignal): Promise<string | n
   }
 }
 
+/** What was chosen or was to follow won't play. If the recording before it is over, that's the end. */
+function letGo(): void {
+  choice = null;
+  if (isOver()) halt();
+  else coverGap();
+}
+
 /** A button was pressed and nothing plays. `known`: there is such a recording, it just isn't ready. */
 function cantPlay(known = false): void {
-  choice = null;
+  letGo();
   if (!online()) notice("Bez připojení hraje jen to, co je stažené.");
   else notice(known ? "Tohle zatím přehrát nejde." : "Přehrát se nepovedlo. Zkontrolujte připojení.");
 }
@@ -441,7 +452,10 @@ function unlock(): void {
 let choice: object | null = null;
 function choose(): object {
   unlock();
-  return (choice = {});
+  prepareSilence(silenced);
+  choice = {};
+  coverGap();
+  return choice;
 }
 
 /** Sentinel `idx` for playFromSlug → smart "resume the show" (a control char can't
@@ -519,9 +533,11 @@ async function advanceQueue(): Promise<boolean | undefined> {
     else away = left = true; // one long wait for an answer is enough
   }
   if (mine !== choice) return;
-  choice = null;
   if (left) cantPlay();
-  else forgetNow(); // queue exhausted — nothing left to restore
+  else {
+    letGo();
+    forgetNow(); // queue exhausted — nothing left to restore
+  }
   return false;
 }
 
@@ -616,10 +632,28 @@ function syncPlayState(): void {
   syncBuffering();
 }
 
+/** It should play, and doesn't yet or for the moment. */
+const buffering = () => wanted && (audio.paused || audio.readyState < 3 || nowEl.dataset.waiting === "1");
+
+/** Is there something to go on with when this one is over? */
+const hasNext = () => !!q && (q.index < q.parts.length - 1 || getQueue().length > 0);
+
+const LAST_SEC = 60;
+/** With the screen off silence plays whenever nothing else would, so that the phone doesn't close the
+ *  app: while a recording is on its way or has broken off, and from the last minute of one that
+ *  another will follow. */
+function coverGap(): void {
+  const endsSoon = audio.duration - audio.currentTime < LAST_SEC * audio.playbackRate; // or it's over
+  playSilence(document.hidden && (!!choice || (buffering() && !isOver()) || (wanted && endsSoon && hasNext())));
+}
+/** The phone has paused the silence, so nothing is to follow it. */
+const silenced = () => void ((choice || buffering()) && pause());
+
 let slowLoad: ReturnType<typeof setTimeout> | undefined;
 /** Show that it's still loading, and say it if it takes long: a pause icon over silence looks broken. */
 function syncBuffering(): void {
-  const on = wanted && (audio.paused || audio.readyState < 3 || nowEl.dataset.waiting === "1");
+  coverGap();
+  const on = buffering();
   if (on === bar.classList.contains("is-buffering")) return;
   bar.classList.toggle("is-buffering", on);
   clearTimeout(slowLoad);
@@ -630,6 +664,7 @@ function syncBuffering(): void {
  *  gate can't be bypassed (Media Session, toggle, stall recovery, autoplay). */
 function play(): void {
   if (locked()) return;
+  prepareSilence(silenced);
   wanted = true;
   // On mobile background auto-advance the (gesture-less) play() can be rejected; the
   // `play` event may have already flipped the icon to "playing", so re-sync to reality.
@@ -663,7 +698,11 @@ function load(autoplay: boolean, from: number | null = null): void {
   // The shell's <audio> is preload="none". Auto-advance can fire while the PWA is
   // backgrounded on mobile, where a lazy element won't fetch until foregrounded → the
   // next díl shows "playing" but never buffers. Buffer eagerly whenever we mean to play.
-  if (autoplay) audio.preload = "auto";
+  if (autoplay) {
+    audio.preload = "auto";
+    wanted = true;
+    playSilence(document.hidden); // before what plays now is taken out
+  }
   ranOn = 0;
   const left = getProgress(audio.dataset.pkey);
   const start = from ?? (left && !left.done ? left.t : 0); // where it was left
@@ -700,7 +739,7 @@ function load(autoplay: boolean, from: number | null = null): void {
 
 /** "Next" does nothing only at a true dead end. */
 function syncNext(): void {
-  enable(nextBtn, q!.index < q!.parts.length - 1 || getQueue().length > 0);
+  enable(nextBtn, hasNext());
 }
 
 function toggle(): void {
@@ -711,6 +750,7 @@ function toggle(): void {
 function prev(): void {
   if (!q) return;
   choice = null;
+  coverGap();
   if (rescue.at() > 3) return goTo(0); // restart the current díl (standard 3s rule)
   if (q.index > 0) {
     q.index--; // previous díl within this show
@@ -726,13 +766,14 @@ function prev(): void {
 }
 
 function next(): void {
-  choice = null;
   if (q && q.index < q.parts.length - 1) {
+    choice = null;
     q.index++; // next díl within this show
     load(true);
     return sayTrack();
   }
   if (getQueue().length) void advanceQueue().then((plays) => plays && sayTrack()); // last díl → next queued show
+  else letGo();
 }
 
 /**
@@ -1141,8 +1182,10 @@ export function initPlayer(showChanged: () => void): void {
   // The catalogue's length can be a few seconds off. The file itself knows, in WebKit a bit later.
   const trueLength = () => audio.duration > 1 && audio.duration !== length && showLength(audio.duration);
   audio.addEventListener("loadedmetadata", trueLength);
+  document.addEventListener("visibilitychange", coverGap);
   audio.addEventListener("timeupdate", () => {
     trueLength();
+    coverGap();
     const at = rescue.at();
     if (!seeking && audio.duration) showPosition(at, audio.duration);
     transcriptOnTime(at); // highlight + follow the speaking line
@@ -1176,7 +1219,9 @@ export function initPlayer(showChanged: () => void): void {
   audio.addEventListener("pause", (e) => {
     // Chrome pauses what broke down. Nobody has asked for silence then, so it isn't over.
     if (cutShort(audio) || e.timeStamp - broke < 100) return syncPlayState();
-    if (!audio.ended) choice = null;
+    // Something else takes over. A phone that is told of a pause in between lets the app go.
+    if (audio.ended && (choice || hasNext())) return syncPlayState();
+    choice = null;
     halt();
   });
   // Auto-advance to the next díl; also mark the finished one done in the live DOM.
@@ -1191,7 +1236,9 @@ export function initPlayer(showChanged: () => void): void {
         load(true);
         ranOn = Date.now();
       } else if (!choice) {
-        void advanceQueue().then((plays) => plays && (ranOn = Date.now())); // last díl done → the next queued show (or stop)
+        // last díl done → the next queued show, or stop: then there's nothing left to restore
+        if (getQueue().length) void advanceQueue().then((plays) => plays && (ranOn = Date.now()));
+        else forgetNow();
       }
     }
   });

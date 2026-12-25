@@ -51,6 +51,8 @@ often in the dark. Many visitors are locked out of playback and only browse.
   itself again and nothing has to be pressed.
 - **A recording that stops coming** goes on by itself from the same place. Until then the player
   says "Čekám na připojení" and its button still pauses. After five minutes it gives up and says so.
+- **With the screen off** what follows starts by itself. A phone closes an app in the background as
+  soon as it stops playing, even between two díly, so silence plays over every gap (silence.ts).
 - **Silence that somebody wanted stays**, also when it was the phone that paused (headphones pulled
   out, a call). When finding a show takes long, what was pressed last counts.
 - **A download** goes on by itself after an outage. When the app is closed, the díly that have come
