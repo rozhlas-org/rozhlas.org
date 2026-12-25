@@ -39,6 +39,22 @@ const byId = new Map<string, unknown>([["player-audio", audio]]);
 export const el = (id: string) => (byId.get(id) ?? byId.set(id, new El()).get(id)) as El;
 for (const id of ["player-queue", "player-transcript"]) el(id).hidden = true;
 
+/** The recording of silence (silence.ts). Browsers tell what became of it a moment later. */
+export const hush = Object.assign(new EventTarget(), {
+  paused: true,
+  starts: 0,
+  load() {},
+  async play() {
+    if (hush.paused) queueMicrotask(() => hush.dispatchEvent(new Event("play")));
+    hush.paused = false;
+    hush.starts++;
+  },
+  pause() {
+    if (!hush.paused) queueMicrotask(() => hush.dispatchEvent(new Event("pause")));
+    hush.paused = true;
+  },
+});
+
 /** What the lock screen and the headphones can press. */
 export const lock: Record<string, () => void> = {};
 Object.assign(navigator, {
@@ -48,6 +64,7 @@ Object.assign(document, { getElementById: el, querySelectorAll: () => [], create
 Object.assign(window, { matchMedia: () => Object.assign(new EventTarget(), { matches: true }) });
 Object.assign(globalThis, {
   HTMLAudioElement: Recording,
+  Audio: function () { return hush; },
   ResizeObserver: class { observe() {} },
   Image: class {},
   MediaMetadata: class {},

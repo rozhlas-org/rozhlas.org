@@ -22,7 +22,9 @@ export class Recording extends EventTarget {
     return this.error && this.forgets ? 0 : this.#time;
   }
   set currentTime(sec: number) {
-    if (!this.error || !this.forgets) this.#time = Math.max(0, Math.min(sec, this.duration));
+    if (this.error && this.forgets) return;
+    this.#time = Math.max(0, Math.min(sec, this.duration));
+    this.ended &&= this.#time === this.duration;
   }
   get currentSrc() {
     return this.src;
