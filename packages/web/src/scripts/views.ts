@@ -1,10 +1,10 @@
 // View renderers. Each exported view is async: it fetches from the API and returns an HTML
 // string (plus the document <title>). The router in app.ts swaps the result into #app.
 
-import { api, orNull, type CategoryGroup, type ListResult, type Period, type RecommendationItem, type Selection, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
+import { api, orNull, type CategoryGroup, type Credits, type ListedPerson, type ListResult, type Period, type Person, type RecommendationItem, type Related, type Role, type Selection, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
 import {
   attr, countOf, countParts, countShows, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
-  formatLength, formatTime, ownPartTitle, splitTitle, stripHtml, titleHtml,
+  formatLength, formatTime, ownPartTitle, plural, splitTitle, stripHtml, titleHtml,
 } from "./format.ts";
 import { icon, tip } from "./icons.ts";
 import { getProgress, lastPlayed, resumeStartIndex, showHasProgress } from "./progress.ts";
@@ -252,8 +252,9 @@ function pagination(page: number, pageSize: number, total: number, base: string)
   );
 }
 
-function pageHead(title: string, opts: { lead?: string; back?: { href: string; label: string }; picture?: string | null; extra?: string } = {}): string {
-  const text = `<h1>${esc(title)}</h1>${opts.lead ? `<p class="lead">${esc(opts.lead)}</p>` : ""}${opts.extra ?? ""}`;
+/** `say` when the title alone wouldn't tell a screen reader which page it is. */
+function pageHead(title: string, opts: { say?: string; lead?: string; back?: { href: string; label: string }; picture?: string | null; extra?: string } = {}): string {
+  const text = `<h1>${opts.say ? spoken(title, opts.say) : esc(title)}</h1>${opts.lead ? `<p class="lead">${esc(opts.lead)}</p>` : ""}${opts.extra ?? ""}`;
   return (
     `<header class="page-head">` +
     (opts.back ? `<a class="back" href="${attr(opts.back.href)}">${icon("left", "icon--s")}${esc(opts.back.label)}</a>` : "") +
@@ -391,17 +392,23 @@ function recommendationsSection(items: RecommendationItem[], total: number): str
   );
 }
 
-/** A selection on the home page: its first shows, to be played right there. Its name leads to all of it. */
-function selectionSection(s: Selection, top: boolean): string {
-  const href = attr(`/vyber/${encodeURIComponent(s.slug)}`);
-  const about = stripHtml(s.description);
-  const all = `Všech ${countShows(s.itemCount)}`;
+/** A few shows, to be played right there, under a name that leads to all of them. `total` when there
+ *  are more. */
+function rowSection(name: string, href: string, items: ShowListItem[], opts: { total?: number; about?: string; top?: boolean }): string {
+  const { total = 0, about, top = false } = opts;
+  const all = `${plural(total, "", "Všechny", "Všech")} ${countShows(total)}`;
   return (
-    `<section aria-label="${attr(s.title)}"><div class="head"><h2><a href="${href}">${esc(s.title)}${icon("right", "icon--s")}</a></h2>` +
-    (s.itemCount > s.items.length ? `<a href="${href}" aria-label="${attr(`${all}: ${s.title}`)}">${all}</a>` : "") +
-    `</div>${about ? `<p class="lead">${esc(about)}</p>` : ""}${rail(s.items, top)}</section>`
+    `<section aria-label="${attr(name)}"><div class="head"><h2><a href="${attr(href)}">${esc(name)}${icon("right", "icon--s")}</a></h2>` +
+    (total ? `<a href="${attr(href)}" aria-label="${attr(`${all}: ${name}`)}">${all}</a>` : "") +
+    `</div>${about ? `<p class="lead">${esc(about)}</p>` : ""}${rail(items, top)}</section>`
   );
 }
+
+/** A selection on the home page. */
+const selectionSection = (s: Selection, top: boolean): string =>
+  rowSection(s.title, `/vyber/${encodeURIComponent(s.slug)}`, s.items, {
+    total: s.itemCount > s.items.length ? s.itemCount : 0, about: stripHtml(s.description), top,
+  });
 
 /** Cover, name and count of a category group. */
 function tile(g: CategoryGroup): string {
@@ -442,6 +449,18 @@ export async function selectionView(slug: string): Promise<ViewResult> {
 
 // ---- Kategorie ----
 
+const CATEGORIES = { href: "/programmes", label: "Kategorie" };
+const AUTHORS = { href: "/autori", label: "Autoři" };
+const PERFORMERS = { href: "/ucinkujici", label: "Účinkující" };
+
+/** What the archive can be browsed by. */
+const browseSwitch = (active: string): string =>
+  segments("Procházet podle", [{ ...CATEGORIES, label: "Pořady" }, AUTHORS, PERFORMERS].map((i) => ({ ...i, active: i.href === active })), { stay: true });
+
+/** A name in an index, with how many shows are behind it. */
+const indexRow = (href: string, name: string, count: number): string =>
+  `<li><a href="${attr(href)}">${esc(name)}<span>${spoken(formatCount(count), `(${aloud(countShows(count))})`)}</span></a></li>`;
+
 function pagedShows(data: ListResult, base: string): string {
   return showGrid(data.items, { heading: "h2" }) + pagination(data.page, data.pageSize, data.total, base);
 }
@@ -452,7 +471,7 @@ export async function programmeView(name: string): Promise<ViewResult> {
   return {
     title: paged(name, page),
     html:
-      `<section>${pageHead(name, { back: { href: "/programmes", label: "Kategorie" }, lead: countShows(data.total) })}` +
+      `<section>${pageHead(name, { back: CATEGORIES, lead: countShows(data.total) })}` +
       `${pagedShows(data, `/programme/${encodeURIComponent(name)}?`)}</section>`,
   };
 }
@@ -464,14 +483,57 @@ export async function programmesView(): Promise<ViewResult> {
   const items = programmes
     .filter((p) => p.programme)
     .sort((a, b) => a.programme!.localeCompare(b.programme!, "cs"))
-    .map((p) => `<li><a href="/programme/${encodeURIComponent(p.programme!)}">${esc(p.programme)}<span>${spoken(formatCount(p.count), `(${aloud(countShows(p.count))})`)}</span></a></li>`)
-    .join("");
+    .map((p) => indexRow(`/programme/${encodeURIComponent(p.programme!)}`, p.programme!, p.count));
   return {
     title: "Kategorie",
+    say: `Pořady, ${aloud(countOf(items.length, "název", "názvy", "názvů"))}`,
     html:
-      `<section>${pageHead("Kategorie")}` +
+      `<section>${pageHead("Kategorie", { extra: browseSwitch(CATEGORIES.href) })}` +
       (tiles ? `<ul class="tiles" role="list">${tiles}</ul><h2 class="subhead">Všechny pořady podle názvu</h2>` : "") +
-      `<ul class="programme-list" role="list">${items}</ul></section>`,
+      `<ul class="programme-list" role="list">${items.join("")}</ul></section>`,
+  };
+}
+
+/** /autori and /ucinkujici: everybody with more shows than one by surname, with letters to jump to. */
+export async function peopleView(role: "author" | "performer"): Promise<ViewResult> {
+  const list = role === "author" ? AUTHORS : PERFORMERS;
+  const people = await api.people(role);
+  const letters = new Map<string, ListedPerson[]>();
+  for (const p of people) letters.set(p.letter, [...(letters.get(p.letter) ?? []), p]);
+  const row = (p: ListedPerson) => indexRow(personHref(p), `${p.surname}, ${p.name.slice(0, -p.surname.length).trim()}`, p.count);
+  return {
+    title: list.label,
+    say: `${list.label}, ${aloud(countOf(people.length, "jméno", "jména", "jmen"))}`,
+    html:
+      `<section>${pageHead("Kategorie", { say: `Kategorie: ${list.label}`, extra: browseSwitch(list.href) })}` +
+      `<nav class="letters" aria-label="Písmena">${[...letters.keys()].map((l) => `<a href="#od-${attr(l)}">${esc(l)}</a>`).join("")}</nav>` +
+      [...letters].map(([l, all]) => `<h2 id="od-${attr(l)}">${esc(l)}</h2><ul class="programme-list" role="list">${all.map(row).join("")}</ul>`).join("") +
+      `</section>`,
+  };
+}
+
+const personHref = (p: { slug: string }): string => `/osoba/${encodeURIComponent(p.slug)}`;
+const ROLE_NAMES: Record<Role, string> = { author: "Autorství", performer: "Účinkování", director: "Režie" };
+
+/** Everything somebody wrote, performs in or directed. */
+export async function personView(slug: string, params: URLSearchParams): Promise<ViewResult> {
+  const person = await api.person(slug, { role: params.get("role") ?? undefined, page: Number(params.get("page")) || 1 }).catch(orNull);
+  if (!person) return notFound("Osoba nenalezena", { href: AUTHORS.href, label: "Všichni autoři" });
+  // A chip narrows the list to one role, a second tap takes it off.
+  const chips = person.roles.map(({ role, count }) => {
+    const on = role === person.role;
+    return `<a class="chip${on ? " is-active" : ""}" data-stay href="${attr(personHref(person) + (on ? "" : `?role=${role}`))}"${on ? ` aria-current="true"` : ""}>${ROLE_NAMES[role]} ${formatCount(count)}</a>`;
+  });
+  const mostly = person.roles.reduce((a, b) => (b.count > a.count ? b : a)).role;
+  return {
+    title: paged(person.name, person.page),
+    say: aloud(countShows(person.total)),
+    html:
+      `<section>${pageHead(person.name, {
+        back: { author: AUTHORS, performer: PERFORMERS, director: CATEGORIES }[mostly],
+        lead: countShows(person.count),
+        extra: chips.length > 1 ? `<div class="chips" role="group" aria-label="Zobrazit jen">${chips.join("")}</div>` : "",
+      })}${pagedShows(person, `${personHref(person)}?${person.role ? `role=${person.role}&` : ""}`)}</section>`,
   };
 }
 
@@ -479,13 +541,13 @@ export async function programmesView(): Promise<ViewResult> {
 export async function categoryGroupView(slug: string, params: URLSearchParams): Promise<ViewResult> {
   const page = params.get("page") ? Number(params.get("page")) : 1;
   const grp = await api.categoryGroup(slug, page).catch(orNull);
-  if (!grp) return notFound("Kategorie nenalezena", { href: "/programmes", label: "Všechny kategorie" });
+  if (!grp) return notFound("Kategorie nenalezena", { ...CATEGORIES, label: "Všechny kategorie" });
   const chips = grp.programmes.map((p) => `<a class="chip" href="/programme/${encodeURIComponent(p)}">${esc(p)}</a>`).join("");
   return {
     title: paged(grp.title, page),
     html:
       `<section>${pageHead(grp.title, {
-        back: { href: "/programmes", label: "Kategorie" },
+        back: CATEGORIES,
         lead: stripHtml(grp.description),
         extra: chips ? `<div class="chips">${chips}</div>` : "",
       })}${pagedShows(grp, `/kategorie/${encodeURIComponent(slug)}?`)}</section>`,
@@ -623,6 +685,12 @@ function suggestions(mode: "shows" | "transcripts"): string {
   return `<div class="chips" role="group" aria-label="Například">${items.map((i) => `<a class="chip" href="${path}?q=${encodeURIComponent(i)}">${esc(i)}</a>`).join("")}</div>`;
 }
 
+/** Those whose name was searched for, above the shows. */
+function foundPeople(people: Person[] = []): string {
+  const rows = people.map((p) => `<li><a href="${attr(personHref(p))}">${icon("user")}<span>${esc(p.name)}</span><span>${spoken(countShows(p.count), `(${aloud(countShows(p.count))})`)}</span>${icon("right", "icon--s")}</a></li>`);
+  return rows.length ? `<ul class="found-people" role="list">${rows.join("")}</ul>` : "";
+}
+
 /** The heading over results. It gets the focus, so it says how many there are as well. */
 const resultsHead = (text: string, n: number): string =>
   `<div class="head"><h2>${spoken(text, `${text}, ${aloud(countShows(n))}`)}</h2><span class="muted" aria-hidden="true">${countShows(n)}</span></div>`;
@@ -634,7 +702,7 @@ export async function omnisearchView(params: URLSearchParams): Promise<ViewResul
   let results = "";
   if (result?.items.length) {
     results =
-      `<section class="omni" data-focus>${resultsHead(`Výsledky pro „${q}“`, result.total)}${showGrid(result.items, {}, "show-rows")}` +
+      `<section class="omni" data-focus>${resultsHead(`Výsledky pro „${q}“`, result.total)}${foundPeople(result.people)}${showGrid(result.items, {}, "show-rows")}` +
       (result.hasMore
         ? `<div class="load-more"><button type="button" class="btn btn--l" data-omni-more data-q="${attr(q)}" data-offset="${result.items.length}">Načíst další</button></div>`
         : "") +
@@ -775,6 +843,36 @@ function partRow(show: ShowDetail, p: ShowDetail["parts"][number]): string {
   );
 }
 
+/** A text in which the names of those who have a page lead to it. `linked` gets whose did. */
+function linkNames(text: string, people: Credits["people"], linked: Set<string>): string {
+  const slugs = new Map(people.map((p) => [p.name, p.slug]));
+  if (!slugs.size) return esc(text);
+  const names = [...slugs.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return text
+    .split(new RegExp(`(?<!\\p{L})(${names.join("|")})(?!\\p{L})`, "u"))
+    .map((piece) => {
+      const slug = slugs.get(piece);
+      if (!slug) return esc(piece);
+      linked.add(slug);
+      return `<a href="${attr(personHref({ slug }))}">${esc(piece)}</a>`;
+    })
+    .join("");
+}
+
+/** The credits line by line. Whoever has a page but is only in a sentence of the description, or in
+ *  the title where no link fits, gets a line as well. */
+function creditLines({ lines, people }: Credits, linked: Set<string>): string {
+  const line = (label: string, names: string) => `<p>${label && `<span class="muted">${esc(label)}:</span> `}${names}</p>`;
+  const theirs = lines.map((l) => line(l.label, linkNames(l.text, people, linked)));
+  const left = people.filter((p) => !linked.has(p.slug));
+  const more = (["author", "performer", "director"] as const).map((role) => {
+    const names = left.filter((p) => p.role === role).map((p) => p.name);
+    const label = { author: "Autorství", performer: names.length > 1 ? "Účinkují" : "Účinkuje", director: "Režie" }[role];
+    return names.length ? line(label, linkNames(names.join(", "), people, linked)) : "";
+  });
+  return [...more, ...theirs].join("");
+}
+
 export async function showView(slug: string): Promise<ViewResult> {
   const show = await findShow(slug);
   if (!show) return notFound("Pořad nenalezen");
@@ -805,8 +903,11 @@ export async function showView(slug: string): Promise<ViewResult> {
 
   const t = splitTitle(show.title);
   const length = formatLength(show.parts.length ? show.durationSec : (single?.durationSec ?? show.durationSec));
-  // "Český rozhlas" as the author says nothing, and the byline may already name the person.
-  const people = show.people.map((p) => p.name).filter((n) => n !== "Český rozhlas" && n !== t.by);
+  const credits = show.credits ?? { about: show.description ?? "", lines: [], people: [] };
+  const linked = new Set<string>();
+  const by = linkNames(t.by, credits.people, linked);
+  const about = stripHtml(credits.about);
+  const made = creditLines(credits, linked);
   const facts = [formatDate(show.publishedAt), show.parts.length ? countParts(show.parts.length) : "", length].filter(Boolean);
 
   const main = gated ? mujRozhlasLink(show.title) : playable.length ? mainPlayBtn(show, playable) : "";
@@ -822,7 +923,6 @@ export async function showView(slug: string): Promise<ViewResult> {
   // The transcript is licence-gated (left out when locked); the share row is not, it shares
   // the show's link.
   const hasTranscript = show.parts.some((p) => p.audio?.hasTranscript) || show.audio.some((a) => a.hasTranscript);
-  const desc = stripHtml(show.description);
 
   return {
     title: show.title,
@@ -833,22 +933,23 @@ export async function showView(slug: string): Promise<ViewResult> {
           ${cover(show.artworkUrl, "show__cover", "first")}
           <div class="show__facts">${show.showName ? `<span><a href="/programme/${encodeURIComponent(show.showName)}">${esc(show.showName)}</a></span>` : ""}${facts.map((f) => `<span>${nextFact(f)}</span>`).join("")}</div>
           <div class="show__head">
-            <h1>${t.by ? `<span aria-hidden="true"><span class="show__by">${esc(t.by)}</span>${esc(t.name)}</span><span class="say">${esc(`${t.by}: ${t.name}`)}</span>` : esc(t.name)}</h1>
+            <h1>${t.by ? spoken(t.name, `${t.by}: ${t.name}`) : esc(t.name)}</h1>
+            ${t.by ? `<p class="show__by"${linked.size ? "" : ` aria-hidden="true"`}>${by}</p>` : ""}
             ${t.sub ? `<p class="show__sub">${esc(t.sub)}</p>` : ""}
           </div>
           <div class="show__tools">${main}<div class="actions">${actions}</div>${note ? `<p class="show__note">${note}</p>` : ""}${shareRow(show.slug)}</div>
         </div>
         <div class="show__body">
-          ${desc || people.length ? `<div class="show__desc">${desc ? `<p>${esc(desc)}</p>` : ""}${people.length ? `<p class="muted">Autor: ${esc(people.join(", "))}</p>` : ""}</div>` : ""}
+          ${about || made ? `<div class="show__desc">${about && `<p>${esc(about)}</p>`}${made && `<div class="credits">${made}</div>`}</div>` : ""}
           ${show.parts.length ? `<div><h2>${countParts(show.parts.length)}</h2><ol class="parts" role="list">${show.parts.map((p) => partRow(show, p)).join("")}</ol></div>` : ""}
           ${hasTranscript && !gated ? `<div class="transcript" data-slug="${attr(show.slug)}"><button class="btn transcript-toggle" type="button" aria-expanded="false">${icon("transcript", "icon--s")}<span>Zobrazit přepis</span></button><div class="transcript-body" hidden></div></div>` : ""}
           ${techDetails(show)}
         </div>
       </article>
-      <section class="similar" id="similar-mount" data-slug="${attr(show.slug)}" aria-busy="true">
-        <h2>Podobné pořady</h2>
-        <ul class="show-grid" id="similar-grid" role="list">${skeletonCards(6)}</ul>
-      </section>`,
+      <div class="related" id="related" data-slug="${attr(show.slug)}" aria-busy="true">
+        ${credits.people.filter((p) => p.role === "author").slice(0, 2).map((p) => `<section><h2>${esc(moreBy(p))}</h2><ul class="rail" role="list">${skeletonCards(6)}</ul></section>`).join("")}
+        ${similarSection(skeletonCards(6))}
+      </div>`,
   };
 }
 
@@ -870,7 +971,13 @@ export function finishShow(): void {
   if (hero) void tint(hero, hero.dataset.artwork || null);
 }
 
-/** Placeholder cards shown while "Podobné pořady" loads (it can take several seconds). */
+/** The name goes first, so that it needn't be declined. */
+const moreBy = (p: { name: string }): string => `${p.name}: další pořady`;
+
+const similarSection = (cards: string): string =>
+  `<section><h2>Podobné pořady</h2><ul class="show-grid" role="list">${cards}</ul></section>`;
+
+/** Placeholder cards until loadRelated() has the real ones. */
 function skeletonCards(n: number): string {
   return Array.from(
     { length: n },
@@ -880,33 +987,16 @@ function skeletonCards(n: number): string {
   ).join("");
 }
 
-/**
- * Lazily fill the "Podobné pořady" list below a show detail. Called after the router paints;
- * fetches the cached /similar endpoint and drops the section when it returns nothing. Purely
- * additive — any failure leaves the detail untouched. Guards against the user navigating away
- * mid-fetch.
- */
-export async function loadSimilar(): Promise<void> {
-  const mount = document.getElementById("similar-mount");
-  const slug = mount?.dataset.slug;
-  if (!mount || !slug) return;
-  let items: ShowListItem[] = [];
-  try {
-    items = await api.similar(slug, 8);
-  } catch {
-    mount.hidden = true; // additive — never break the detail view
-    return;
-  }
-  // Bail if the view changed under us (different show, or navigated away).
-  const live = document.getElementById("similar-mount");
-  if (!live || live.dataset.slug !== slug) return;
-  live.removeAttribute("aria-busy");
-  const grid = live.querySelector<HTMLElement>("#similar-grid");
-  if (!items.length || !grid) {
-    live.hidden = true; // nothing similar → drop the section (and its skeletons)
-    return;
-  }
-  grid.innerHTML = items.map((s) => showCard(s)).join("");
+/** Where to go from a show: others by its authors and what is like it. It comes after the page is
+ *  drawn, and when it doesn't come, the page does without it. */
+export async function loadRelated(): Promise<void> {
+  const mount = document.getElementById("related");
+  if (!mount) return;
+  const { authors, similar } = await api.related(mount.dataset.slug!).catch((): Related => ({ authors: [], similar: [] }));
+  mount.removeAttribute("aria-busy");
+  mount.innerHTML =
+    authors.map((a) => rowSection(moreBy(a), personHref(a), a.items, { total: a.count > a.items.length + 1 ? a.count : 0 })).join("") +
+    (similar.length ? similarSection(similar.map((s) => showCard(s)).join("")) : "");
 }
 
 // ---- the hidden unlock page (reached via the logo long-press or by typing /auth) ----

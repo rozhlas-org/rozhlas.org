@@ -75,7 +75,6 @@ export function parsePodcastFeed(xml: string): ScrapedShow[] {
   const categories = asArray(channel["itunes:category"])
     .map((c: any) => asText(c?.["@_text"]))
     .filter((x): x is string => !!x);
-  const channelAuthor = asText(channel["itunes:author"]);
 
   const shows: ScrapedShow[] = [];
   for (const item of asArray<any>(channel.item)) {
@@ -85,7 +84,6 @@ export function parsePodcastFeed(xml: string): ScrapedShow[] {
     const guid = asText(item.guid) ?? enclosureUrl;
     const pubDateStr = asText(item.pubDate);
     const pubDate = pubDateStr ? new Date(pubDateStr) : undefined;
-    const author = asText(item["itunes:author"]) ?? channelAuthor;
 
     shows.push({
       sourceId: guid,
@@ -95,7 +93,6 @@ export function parsePodcastFeed(xml: string): ScrapedShow[] {
       publishedAt: pubDate && !Number.isNaN(pubDate.getTime()) ? pubDate : undefined,
       durationSec: parseDuration(item["itunes:duration"]),
       language,
-      people: author ? [{ name: author, role: "author" }] : undefined,
       categories: categories.length ? categories : undefined,
       artworkUrl: pickImage(item) ?? channelImage,
       media: { kind: "file", url: directAudioUrl(enclosureUrl) },

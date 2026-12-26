@@ -161,7 +161,10 @@ Core tables (indicative):
 - `show_parts` — multi-part shows/episodes (order, title, duration, own audio).
 - `show_plays` — plays per show and hour, for "most played" in the last day, week or month
   (`shows.plays` is the total).
-- `people` — hosts/authors; `show_people` join (role).
+- `people` — who wrote, performs in or directed a show; `slug` is the name without accents.
+  `show_people` joins them to shows (role `author` · `performer` · `director`). Czech Radio has the
+  names only in its texts: `core/src/credits.ts` reads them out when the worker saves a show, and
+  `worker/scripts/fill-people.ts` does it for the whole archive when the rules change.
 - `categories`, `tags` + join tables.
 - `artworks` — show_id, ipfs_cid|url, width/height, role (cover/thumb).
 - `audio_files` — show_id/part_id, ipfs_cid, container/codec (e.g. m4a/AAC),
@@ -196,8 +199,11 @@ already pinned with an unchanged checksum short-circuits.
 - **Astro static site** with an HTML5 audio player; audio `src` is the IPFS gateway URL
   for the CID. Server-rendered/static pages for SEO and for the future AI layer to crawl.
 - **Hono JSON API** (shared by the site and external consumers):
-  - `GET /api/shows` — paginate + filter (category, source, date range, people).
-  - `GET /api/shows/:slug` — full detail incl. parts + stream URLs.
+  - `GET /api/shows` — paginate + filter (category, source, date range).
+  - `GET /api/shows/:slug` — full detail incl. parts, stream URLs and credits.
+  - `GET /api/shows/:slug/related` — other shows by its authors, then similar ones.
+  - `GET /api/people?role=`, `GET /api/people/:slug?role=` — everybody with at least two shows;
+    somebody's shows.
   - `GET /api/search?q=` — classic FTS search.
   - `GET /api/categories`, `/api/sources`.
   - **Later:** `POST /api/omnisearch` — natural-language query (see §9).

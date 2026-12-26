@@ -31,10 +31,9 @@ const show = (sourceId: string, extra: Partial<ScrapedShow>): ScrapedShow => ({ 
 
 test("saves a serial, then writes nothing when it hasn't changed", () => {
   const s = show("a", {
-    description: "<p>Popis</p>",
+    description: "<p>Popis</p> Čte: Václav Voska<br />Režie: Jiří Horčička",
     showName: "Četba",
     artworkUrl: "https://example.org/a.jpg",
-    people: [{ name: "Karel Čapek", role: "author" }],
     categories: ["Román"],
     parts: [part(1, 1), part(2, 2)],
   });
@@ -54,6 +53,21 @@ test("saves a serial, then writes nothing when it hasn't changed", () => {
 
   sqlite.exec("UPDATE audio_files SET ipfs_cid = 'cid'; UPDATE artworks SET ipfs_cid = 'cid';");
   expect(saveShow("cetba", s)).toMatchObject({ acquire: [], artworkId: null });
+});
+
+test("who made the show follows its stored text", () => {
+  const who = (id: number) =>
+    rows<{ who: string }>("SELECT role || ' ' || slug AS who FROM show_people JOIN people ON people.id = person_id WHERE show_id = ? ORDER BY 1", id).map((r) => r.who);
+  const save = (extra: Partial<ScrapedShow>) => saveShow("cetba", show("p", { media: { kind: "file", url: "p1" }, ...extra })).showId;
+  const id = save({ title: "Karel Čapek: Krakatit", showName: "Četba na pokračování", description: "Čte: Václav Voska Režie: Jiří Horčička" });
+  expect(who(id)).toEqual(["author karel-capek", "director jiri-horcicka", "performer vaclav-voska"]);
+  save({ title: "Karel Čapek: Krakatit", description: "Čte: Václav Voska, Taťjana Medvecká" });
+  expect(who(id)).toEqual(["author karel-capek", "performer tatjana-medvecka", "performer vaclav-voska"]);
+  save({ title: "3. díl", description: "Čte: Tatjana Medvecká", partial: true });
+  expect(who(id)).toHaveLength(3);
+  // one person, however the name is written
+  saveShow("cetba", show("q", { description: "Hrají: Tatjana Medvecká", media: { kind: "file", url: "q1" } }));
+  expect(rows("SELECT name FROM people WHERE slug = 'tatjana-medvecka'")).toEqual([{ name: "Taťjana Medvecká" }]);
 });
 
 test("a later window of the serial adds its díl without touching the serial's own fields", () => {

@@ -8,7 +8,8 @@
     "./db": "./src/db/index.ts",
     "./schema": "./src/db/schema.ts",
     "./config": "./src/config.ts",
-    "./logger": "./src/logger.ts"
+    "./logger": "./src/logger.ts",
+    "./util": "./src/util.ts"
   },
   "scripts": {
     "db:generate": "drizzle-kit generate",

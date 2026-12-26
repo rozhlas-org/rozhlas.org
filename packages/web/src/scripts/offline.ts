@@ -217,7 +217,7 @@ function rebuilt(s: SavedShow): ShowDetail {
   const single = s.parts.find((p) => p.partIdx === "single");
   return {
     slug: s.slug, title: s.title, description: null, showName: s.showName, source: s.source, publishedAt: null,
-    durationSec: s.durationSec, artworkUrl: s.artworkUrl, plays: 0, displays: 0, people: [], categories: [],
+    durationSec: s.durationSec, artworkUrl: s.artworkUrl, plays: 0, displays: 0, categories: [],
     parts: single ? [] : s.parts.map((p) => ({ idx: Number(p.partIdx), title: p.title, durationSec: p.durationSec, audio: audioOf(p) })),
     audio: single ? [audioOf(single)] : [],
   };

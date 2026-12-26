@@ -8,10 +8,11 @@ import {
   getShowTranscriptEmbedding,
   isSubtitleCredit,
   stripSubtitleCredits,
+  type Role,
 } from "@rozhlas/core";
 import { knnShowsAsync, knnShowsByTranscriptAsync } from "./vec-pool.ts";
 
-const { shows, showPlays, showParts, audioFiles, artworks, people, showPeople, categories, showCategories, sources, transcripts, selections, selectionItems, categoryGroups, categoryGroupProgrammes, recommendations } =
+const { shows, showPlays, showParts, audioFiles, artworks, showPeople, categories, showCategories, sources, transcripts, selections, selectionItems, categoryGroups, categoryGroupProgrammes, recommendations } =
   schema;
 
 export interface SitemapUrls {
@@ -47,6 +48,7 @@ export interface ListFilters {
   programme?: string; // shows.showName (single)
   programmes?: string[]; // shows.showName IN (...) — used by category groups
   source?: string; // shows.sourceKey
+  person?: { id: number; role?: Role }; // in this role, or in any
   sort?: SortKey; // default "added" (newest by broadcast date first)
   period?: Period; // for "plays", default "all"
   page?: number;
@@ -78,7 +80,7 @@ export interface ShowListItem {
 // "Newest" = most recent broadcast date. createdAt (scrape time) is the
 // same for the whole archive (bulk-scraped), so it can't order by recency;
 // publishedAt is the real signal. Undated shows (NULL) sort last under DESC.
-const NEWEST = [desc(shows.publishedAt), desc(shows.createdAt), desc(shows.id)];
+export const NEWEST = [desc(shows.publishedAt), desc(shows.createdAt), desc(shows.id)];
 
 export function streamUrl(cid: string | null): string | null {
   return cid ? `${config.IPFS_GATEWAY_URL}/ipfs/${cid}` : null;
@@ -89,6 +91,11 @@ function buildConditions(f: ListFilters) {
   if (f.source) conds.push(eq(shows.sourceKey, f.source));
   if (f.programme) conds.push(eq(shows.showName, f.programme));
   if (f.programmes?.length) conds.push(inArray(shows.showName, f.programmes));
+  if (f.person) {
+    const { id, role } = f.person;
+    const theirs = and(eq(showPeople.personId, id), role && eq(showPeople.role, role));
+    conds.push(inArray(shows.id, db.select({ id: showPeople.showId }).from(showPeople).where(theirs)));
+  }
   if (f.q?.trim()) {
     const fts = toFtsQuery(f.q);
     if (fts) {
@@ -1008,84 +1015,66 @@ const SIMILAR_MAX_DISTANCE = 0.95; // metadata space — 4th-nbr p50≈0.70, p90
 const SIMILAR_TX_MAX_DISTANCE = 0.95;
 const SIMILAR_RRF_K = 60;
 const SIMILAR_TX_WEIGHT = 0.8; // down-weight the (newer, dilution-prone) transcript leg slightly
-const SIMILAR_AUTHOR_WEIGHT = 1.2; // other works by the same author ("Karel Poláček: …")
-const SIMILAR_AUTHOR_MAX = 3; // …but keep the list from turning into a bibliography
 const SIMILAR_PER_PROGRAMME = 2;
 // Programmes whose items make poor "listen next" picks from elsewhere: a Mozaika card is a
 // one-line topic over a whole ~40 min magazine broadcast (its transcript centroid is a blend
 // of unrelated segments). Scaled down, not dropped — they still fill otherwise-short lists.
 const SIMILAR_PROGRAMME_WEIGHT = new Map([["Mozaika", 0.5]]);
 
-// "Karel Poláček: Okresní město" → "Karel Poláček". 2–4 capitalised words before the colon,
-// so "Četba z románu …: X" or a bare surname ("Koubová: …") don't count as an author.
-const TITLE_AUTHOR = /^((?:\p{Lu}[\p{L}'’.-]*\s+){1,3}\p{Lu}[\p{L}'’-]+):\s/u;
-export function titleAuthor(title: string): string | null {
-  return title.match(TITLE_AUTHOR)?.[1] ?? null;
-}
-
-function l2(a: Float32Array, b: Float32Array): number {
+export function l2(a: Float32Array, b: Float32Array): number {
   let s = 0;
   for (let i = 0; i < a.length; i++) s += (a[i]! - b[i]!) ** 2;
   return Math.sqrt(s);
 }
 
-/** Other shows titled "<author>: …", nearest (by metadata vector) first. */
-async function sameAuthorShows(showId: number, author: string, metaVec: Float32Array | null): Promise<number[]> {
-  const rows = await db
-    .select({ id: shows.id })
-    .from(shows)
-    .where(sql`${shows.title} LIKE ${author + ": %"} AND ${shows.id} != ${showId}`)
-    .orderBy(desc(shows.plays))
-    .limit(60);
-  const ids = rows.map((r) => r.id);
-  if (!metaVec) return ids;
-  const dist = new Map(ids.map((id) => {
-    const v = getEmbedding(id);
-    return [id, v && v.length === metaVec.length ? l2(metaVec, v) : Infinity] as const;
-  }));
-  return ids.sort((a, b) => dist.get(a)! - dist.get(b)!);
+export const playable = (s: ShowListItem): boolean => s.streamable || s.streamablePartCount > 0;
+
+/** What a page has already, as ids and titles. */
+export type Seen = Set<number | string>;
+/** Is the show new there? It isn't from now on, and neither is its repeat under the same title. */
+export function fresh(seen: Seen, { id, title }: { id: number; title: string }): boolean {
+  const key = title.toLowerCase();
+  if (seen.has(id) || seen.has(key)) return false;
+  seen.add(id).add(key);
+  return true;
 }
 
 /**
- * Shows most similar to `showId`, fusing local legs via Reciprocal Rank Fusion: the metadata
- * embedding, the pooled transcript-content embedding and other works by the same
- * title-author. No embedding API call. Then in JS: drop the show
- * itself, non-streamable shows and duplicate titles; prefer ≤2 per programme (cross-programme
- * discovery) — but backfill from the capped ones rather than return a short list. [] if no leg
- * has hits.
+ * Shows most similar to `showId`, fusing two local legs via Reciprocal Rank Fusion: the metadata
+ * embedding and the pooled transcript-content embedding. No embedding API call. Then in JS: drop
+ * what is already `seen` (at least the show itself), non-streamable shows and duplicate titles;
+ * prefer ≤2 per programme (cross-programme discovery) — but backfill from the capped ones rather
+ * than return a short list. [] if no leg has hits.
  */
-export async function similarShows(showId: number, limit = 8): Promise<ShowListItem[]> {
-  const k = Math.max(24, limit * 6);
+export async function similarShows(showId: number, limit = 8, seen: Seen = new Set()): Promise<ShowListItem[]> {
   const [self] = await db
-    .select({ title: shows.title, showName: shows.showName })
+    .select({ id: shows.id, title: shows.title, showName: shows.showName })
     .from(shows)
     .where(eq(shows.id, showId))
     .limit(1);
+  if (!self) return [];
+  fresh(seen, self);
+  const k = Math.max(24, limit * 6) + seen.size;
   const metaVec = getEmbedding(showId);
   const txVec = getShowTranscriptEmbedding(showId);
-  const author = self ? titleAuthor(self.title) : null;
   // Both KNN scans run off the main thread (vec-pool), concurrently.
-  const [metaKnn, txKnn, authorIds] = await Promise.all([
+  const [metaKnn, txKnn] = await Promise.all([
     metaVec ? knnShowsAsync(metaVec, k) : [],
     txVec ? knnShowsByTranscriptAsync(txVec, k) : [],
-    author ? sameAuthorShows(showId, author, metaVec) : [],
   ]);
-  const metaHits = metaKnn.filter((h) => h.showId !== showId && h.distance <= SIMILAR_MAX_DISTANCE);
-  const txHits = txKnn.filter((h) => h.showId !== showId && h.distance <= SIMILAR_TX_MAX_DISTANCE);
-  if (!metaHits.length && !txHits.length && !authorIds.length) return [];
+  const metaHits = metaKnn.filter((h) => !seen.has(h.showId) && h.distance <= SIMILAR_MAX_DISTANCE);
+  const txHits = txKnn.filter((h) => !seen.has(h.showId) && h.distance <= SIMILAR_TX_MAX_DISTANCE);
 
   // RRF fuse (rank-based → robust across the different vector spaces).
   const score = new Map<number, number>();
   const add = (id: number, s: number) => score.set(id, (score.get(id) ?? 0) + s);
   metaHits.forEach((h, i) => add(h.showId, 1 / (SIMILAR_RRF_K + i + 1)));
   txHits.forEach((h, i) => add(h.showId, SIMILAR_TX_WEIGHT / (SIMILAR_RRF_K + i + 1)));
-  const authorSet = new Set(authorIds.slice(0, k));
-  [...authorSet].forEach((id, i) => add(id, SIMILAR_AUTHOR_WEIGHT / (SIMILAR_RRF_K + i + 1)));
 
   const map = await showItemsByIds([...score.keys()]);
   const weighted = (id: number): number => {
     const programme = map.get(id)?.showName ?? "";
-    const w = programme !== self?.showName ? (SIMILAR_PROGRAMME_WEIGHT.get(programme) ?? 1) : 1;
+    const w = programme !== self.showName ? (SIMILAR_PROGRAMME_WEIGHT.get(programme) ?? 1) : 1;
     return score.get(id)! * w;
   };
   const ordered = [...score.keys()].sort((a, b) => weighted(b) - weighted(a));
@@ -1093,27 +1082,16 @@ export async function similarShows(showId: number, limit = 8): Promise<ShowListI
   const out: ShowListItem[] = [];
   const capped: ShowListItem[] = [];
   const perProgramme = new Map<string, number>();
-  const seenTitles = new Set<string>();
-  let byAuthor = 0;
   for (const id of ordered) {
     const item = map.get(id);
-    // never recommend something unplayable — but multi-part shows are playable
-    // via their parts even though show-level `streamable` is false.
-    if (!item || !(item.streamable || item.streamablePartCount > 0)) continue;
-    const titleKey = item.title.toLowerCase();
-    if (seenTitles.has(titleKey)) continue; // drop re-published near-duplicates
-    seenTitles.add(titleKey);
-    const sameAuthor = authorSet.has(id);
-    if (sameAuthor && byAuthor >= SIMILAR_AUTHOR_MAX) continue;
+    if (!item || !playable(item) || !fresh(seen, { id, title: item.title })) continue;
     const key = item.showName ?? "";
     const n = perProgramme.get(key) ?? 0;
-    // the author's own works don't count against (or get blocked by) the programme cap
-    if (!sameAuthor && key && n >= SIMILAR_PER_PROGRAMME) {
+    if (key && n >= SIMILAR_PER_PROGRAMME) {
       capped.push(item);
       continue;
     }
-    if (sameAuthor) byAuthor++;
-    else perProgramme.set(key, n + 1);
+    perProgramme.set(key, n + 1);
     out.push(item);
     if (out.length >= limit) return out;
   }
@@ -1161,11 +1139,6 @@ export async function getShowBySlug(slug: string) {
     ),
   );
   const art = await artworkForShows([show.id]);
-  const ppl = await db
-    .select({ name: people.name, role: showPeople.role })
-    .from(showPeople)
-    .innerJoin(people, eq(showPeople.personId, people.id))
-    .where(eq(showPeople.showId, show.id));
   const cats = await db
     .select({ key: categories.key, title: categories.title })
     .from(showCategories)
@@ -1219,7 +1192,6 @@ export async function getShowBySlug(slug: string) {
     artworkUrl: art.get(show.id) ?? null,
     plays: show.plays,
     displays: show.displays,
-    people: ppl,
     categories: cats,
     parts,
     audio: audio.map(mapAudio),

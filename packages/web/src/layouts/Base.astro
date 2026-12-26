@@ -189,7 +189,7 @@ const jsonLd = {
       </a>
       <nav class="site-nav" aria-label="Hlavní navigace">
         <a href="/" data-match="/ /show /vyber /co-k-poslechu">Pořady</a>
-        <a href="/programmes" data-match="/programmes /programme /kategorie">Kategorie</a>
+        <a href="/programmes" data-match="/programmes /programme /kategorie /autori /ucinkujici /osoba">Kategorie</a>
         <a href="/historie" data-match="/historie">Naposledy</a>
         <a href="/oblibene" data-match="/oblibene">Oblíbené</a>
         <a href="/stazene" data-match="/stazene">Stažené</a>
@@ -320,7 +320,7 @@ const jsonLd = {
     {/* Phone navigation; wide screens have it in the header. */}
     <nav class="tabbar" aria-label="Hlavní navigace">
       <a href="/" data-match="/ /show /vyber /co-k-poslechu"><Fragment set:html={icon("radio", "if-off") + icon("radio-on", "if-on")} />Pořady</a>
-      <a href="/programmes" data-match="/programmes /programme /kategorie"><Fragment set:html={icon("grid", "if-off") + icon("grid-on", "if-on")} />Kategorie</a>
+      <a href="/programmes" data-match="/programmes /programme /kategorie /autori /ucinkujici /osoba"><Fragment set:html={icon("grid", "if-off") + icon("grid-on", "if-on")} />Kategorie</a>
       <a href="/omnisearch" data-match="/omnisearch /search /transcripts"><Fragment set:html={icon("search", "if-off") + icon("search-on", "if-on")} />Hledat</a>
       <a href="/historie" data-match="/historie /oblibene /stazene"><Fragment set:html={icon("books", "if-off") + icon("books-on", "if-on")} />Moje</a>
     </nav>

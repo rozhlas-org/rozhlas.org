@@ -20,6 +20,7 @@ export function accessibilityView(): ViewResult {
           ? "Každá stránka začíná odkazy Přeskočit na obsah a Přeskočit na přehrávač."
           : "Každá stránka začíná odkazem Přeskočit na obsah.",
         `Názvy pořadů v seznamech jsou nadpisy, přecházíte mezi nimi třeba klávesou H. ${plays ? "Pod názvem najdete tlačítka Přehrát, Přidat do fronty a Oblíbené." : "Pod názvem najdete tlačítko Oblíbené."}`,
+        "Autory a účinkující najdete v Kategoriích seřazené podle příjmení. Každé písmeno je nadpis.",
         "Po hledání se dostanete rovnou na nadpis s počtem výsledků. Když se vrátíte zpět, pokračujete na odkazu, ze kterého jste odešli.",
         plays && "Přepis je rozdělený do odstavců. Každý začíná tlačítkem s časem, které od toho místa pustí nahrávku.",
       ]) +

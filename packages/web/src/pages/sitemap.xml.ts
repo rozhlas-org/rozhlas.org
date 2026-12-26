@@ -5,7 +5,7 @@ import type { APIRoute } from "astro";
 // Resilient: if the API is unreachable at build, emit the fixed routes only.
 const SITE = "https://rozhlas.org";
 const API = "https://api.rozhlas.org/api/sitemap-urls";
-const STATIC = ["/", "/programmes", "/omnisearch", "/transcripts", "/oblibene", "/historie", "/pristupnost"];
+const STATIC = ["/", "/programmes", "/autori", "/ucinkujici", "/omnisearch", "/transcripts", "/oblibene", "/historie", "/pristupnost"];
 
 function xmlEscape(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -19,6 +19,7 @@ export const GET: APIRoute = async () => {
       const data = (await res.json()) as {
         shows?: { slug: string; lastmod: string | null }[];
         programmes?: string[];
+        people?: string[];
       };
       for (const s of data.shows ?? []) {
         urls.push({ loc: `${SITE}/show/${encodeURIComponent(s.slug)}`, lastmod: s.lastmod ?? undefined });
@@ -26,6 +27,7 @@ export const GET: APIRoute = async () => {
       for (const name of data.programmes ?? []) {
         urls.push({ loc: `${SITE}/programme/${encodeURIComponent(name)}` });
       }
+      for (const slug of data.people ?? []) urls.push({ loc: `${SITE}/osoba/${slug}` });
     } else {
       console.warn(`sitemap: API ${res.status}; emitting static URLs only`);
     }
