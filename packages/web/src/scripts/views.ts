@@ -1,7 +1,7 @@
 // View renderers. Each exported view is async: it fetches from the API and returns an HTML
 // string (plus the document <title>). The router in app.ts swaps the result into #app.
 
-import { api, orNull, type CategoryGroup, type ListResult, type Period, type RecommendationItem, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
+import { api, orNull, type CategoryGroup, type ListResult, type Period, type RecommendationItem, type Selection, type ShowDetail, type ShowListItem, type SortKey, type TranscriptHit } from "./api.ts";
 import {
   attr, countOf, countParts, countShows, esc, excerpt, formatCount, formatDate, formatDay, formatDuration,
   formatLength, formatTime, ownPartTitle, splitTitle, stripHtml, titleHtml,
@@ -252,11 +252,13 @@ function pagination(page: number, pageSize: number, total: number, base: string)
   );
 }
 
-function pageHead(title: string, opts: { lead?: string; back?: { href: string; label: string }; extra?: string } = {}): string {
+function pageHead(title: string, opts: { lead?: string; back?: { href: string; label: string }; picture?: string | null; extra?: string } = {}): string {
+  const text = `<h1>${esc(title)}</h1>${opts.lead ? `<p class="lead">${esc(opts.lead)}</p>` : ""}${opts.extra ?? ""}`;
   return (
     `<header class="page-head">` +
     (opts.back ? `<a class="back" href="${attr(opts.back.href)}">${icon("left", "icon--s")}${esc(opts.back.label)}</a>` : "") +
-    `<h1>${esc(title)}</h1>${opts.lead ? `<p class="lead">${esc(opts.lead)}</p>` : ""}${opts.extra ?? ""}</header>`
+    (opts.picture ? `<div class="page-head__pictured">${cover(opts.picture, "", "first")}<div>${text}</div></div>` : text) +
+    `</header>`
   );
 }
 
@@ -342,7 +344,7 @@ export async function browseView(params: URLSearchParams): Promise<ViewResult> {
     sorting.map(([key, val]) => `<input type="hidden" name="${key}" value="${val}" />`).join("") +
     `</form>`;
   const cards: CardOpts = { plays: byPlays, heading: isHome ? "h3" : "h2" };
-  if (recs?.items.length) cards.load = "lazy"; // the list starts low on the screen, the covers above it go first
+  if (recs?.items.length || sels.length) cards.load = "lazy"; // the list starts low on the screen, the covers above it go first
   const list = data.items.length
     ? (byPlays ? mostPlayed(data, period, when, cards) : showGrid(data.items, cards)) + pagination(data.page, data.pageSize, data.total, base)
     : emptyState("Žádný název neodpovídá", "Hledání projde i popisy a přepisy pořadů.", q ? { href: `/omnisearch?q=${encodeURIComponent(q)}`, label: `Hledat „${q}“ všude` } : TO_SHOWS);
@@ -351,7 +353,8 @@ export async function browseView(params: URLSearchParams): Promise<ViewResult> {
     say: aloud(`${sorted}, ${listed}`),
     html:
       (isHome ? `<h1 class="vh">Pořady</h1><section class="narrow-only">${searchField("", { action: "/omnisearch", name: "Hledat pořad", label: "Název, autor nebo téma" })}</section>` : "") +
-      (isHome ? resumeSection() + recommendationsSection(recs?.items ?? [], recs?.total ?? 0) + selectionsSection(sels) : "") +
+      (isHome ? resumeSection() + recommendationsSection(recs?.items ?? [], recs?.total ?? 0) : "") +
+      sels.map((s, i) => selectionSection(s, !i && !recs?.items.length)).join("") +
       `<section><div class="head"><${level}>${esc(heading)}</${level}><span class="muted">${spoken(heading === sorted ? listed : countShows(data.total))}</span></div>` +
       `<div class="toolbar">${sortControl(byPlays ? "plays" : "added", params)}` +
       `<button class="icon-btn filter-toggle" type="button" aria-label="Filtrovat názvy" aria-expanded="${q ? "true" : "false"}" aria-controls="filter">${tip("Filtrovat názvy", icon("search"))}</button>${byPlays ? periodControl(period, params) : ""}${filter}</div>` +
@@ -373,28 +376,39 @@ function mostPlayed(data: ListResult, period: Period, when: string, cards: CardO
   );
 }
 
+/** Picks on the home page: side by side, swiped on a phone. `top`: nothing with covers is above them. */
+function rail(items: (ShowListItem & { description?: string | null })[], top: boolean): string {
+  return `<ul class="rail" role="list">${items.map((s, i) => showCard(s, { note: s.description, load: top && i < 2 ? "first" : "lazy" })).join("")}</ul>`;
+}
+
 /** "Co k poslechu" home section — the first of the editor's picks. Hidden when there are none. */
 function recommendationsSection(items: RecommendationItem[], total: number): string {
   if (!items.length) return "";
   return (
     `<section aria-label="Co k poslechu"><div class="head"><h2>Co k poslechu</h2>` +
     (total > items.length ? `<a href="/co-k-poslechu">Všechna doporučení</a>` : "") +
-    `</div><ul class="rail" role="list">${items.map((it, i) => showCard(it, { note: it.description, load: i < 2 ? "first" : "lazy" })).join("")}</ul></section>`
+    `</div>${rail(items, true)}</section>`
   );
 }
 
-/** Cover, name and count of a selection or a category group. */
-function tile(href: string, t: { title: string; description: string | null; thumbnailUrl: string | null }, count: number, h: "h2" | "h3"): string {
+/** A selection on the home page: its first shows, to be played right there. Its name leads to all of it. */
+function selectionSection(s: Selection, top: boolean): string {
+  const href = attr(`/vyber/${encodeURIComponent(s.slug)}`);
+  const about = stripHtml(s.description);
+  const all = `Všech ${countShows(s.itemCount)}`;
   return (
-    `<li class="tile">${cover(t.thumbnailUrl)}<${h}><a href="${attr(href)}">${esc(t.title)}</a></${h}>` +
-    `${t.description ? `<p>${esc(t.description)}</p>` : ""}<p>${spoken(countShows(count))}</p></li>`
+    `<section aria-label="${attr(s.title)}"><div class="head"><h2><a href="${href}">${esc(s.title)}${icon("right", "icon--s")}</a></h2>` +
+    (s.itemCount > s.items.length ? `<a href="${href}" aria-label="${attr(`${all}: ${s.title}`)}">${all}</a>` : "") +
+    `</div>${about ? `<p class="lead">${esc(about)}</p>` : ""}${rail(s.items, top)}</section>`
   );
 }
 
-function selectionsSection(sels: Awaited<ReturnType<typeof api.selections>>): string {
-  if (!sels.length) return "";
-  const tiles = sels.map((s) => tile(`/vyber/${encodeURIComponent(s.slug)}`, s, s.itemCount, "h3")).join("");
-  return `<section aria-label="Výběry"><div class="head"><h2>Výběry</h2></div><ul class="tiles" role="list">${tiles}</ul></section>`;
+/** Cover, name and count of a category group. */
+function tile(g: CategoryGroup): string {
+  return (
+    `<li class="tile">${cover(g.thumbnailUrl)}<h2><a href="${attr(`/kategorie/${encodeURIComponent(g.slug)}`)}">${esc(g.title)}</a></h2>` +
+    `${g.description ? `<p>${esc(g.description)}</p>` : ""}<p>${spoken(countShows(g.showCount))}</p></li>`
+  );
 }
 
 /** /co-k-poslechu — all recommendations, in the editor's order as on the home page. */
@@ -416,10 +430,14 @@ export async function recommendationsAllView(params: URLSearchParams): Promise<V
 export async function selectionView(slug: string): Promise<ViewResult> {
   const sel = await api.selection(slug).catch(orNull);
   if (!sel) return notFound("Výběr nenalezen");
-  return {
-    title: sel.title,
-    html: `<section>${pageHead(sel.title, { lead: stripHtml(sel.description), back: { href: "/", label: "Pořady" } })}${showGrid(sel.items, { heading: "h2" })}</section>`,
-  };
+  const length = sel.items.reduce((sec, s) => sec + (s.durationSec ?? 0), 0);
+  const head = pageHead(sel.title, {
+    back: { href: "/", label: "Pořady" },
+    picture: sel.thumbnailUrl,
+    lead: stripHtml(sel.description),
+    extra: `<p class="page-head__facts">${factLine([countShows(sel.items.length), formatLength(length)])}</p>`,
+  });
+  return { title: sel.title, html: `<section>${head}${showGrid(sel.items, { heading: "h2" })}</section>` };
 }
 
 // ---- Kategorie ----
@@ -441,7 +459,7 @@ export async function programmeView(name: string): Promise<ViewResult> {
 
 export async function programmesView(): Promise<ViewResult> {
   const [programmes, groups] = await Promise.all([api.programmes(), api.categoryGroups().catch((): CategoryGroup[] => [])]);
-  const tiles = groups.map((g) => tile(`/kategorie/${encodeURIComponent(g.slug)}`, g, g.showCount, "h2")).join("");
+  const tiles = groups.map(tile).join("");
   // Alphabetical: people come here with a name in mind, the size is only a hint.
   const items = programmes
     .filter((p) => p.programme)

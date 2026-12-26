@@ -25,12 +25,44 @@ import { back, Control, Cover, DeleteForm, direction, Empty, Icon, Move, page, P
 import { applyThumbnail, ThumbnailField, thumbnailUrl, type Thumbnail } from "./thumbnail.tsx";
 
 // Admin CRUD for editorial selections ("Výběry"), at /admin/selections: a title, a description, a
-// picture and an ordered list of shows (whole, or one díl of them). Mutations are POST → redirect.
+// picture and an ordered list of shows (whole, or one díl of them). A new one isn't on the web until
+// it's put there, so that it can be composed in peace. Mutations are POST → redirect.
 
 const ROOT = "/admin/selections";
-const NO_SHOWS = "Výběr zatím nejde zveřejnit, nemá žádné pořady.";
 
 type Items = Awaited<ReturnType<typeof adminGetSelectionItems>>;
+
+/** What can be done with the selection as a whole: put it on the web, or see it there. */
+function Publish({ sel, count, preview = true }: { sel: SelectionRow; count: number; preview?: boolean }) {
+  const action = `${ROOT}/${sel.id}/publish`;
+  return (
+    <div id="publish" class="page-head__actions" data-live>
+      {sel.published ? (
+        <>
+          <a id="on-web" class="btn" href={`${SITE_URL}/vyber/${sel.slug}`} target="_blank" rel="noopener">
+            Výběr na webu
+            <Icon name="external" cls="icon--s" />
+          </a>
+          <form method="post" action={action} data-swap>
+            <button class="btn btn--quiet">Skrýt z webu</button>
+          </form>
+        </>
+      ) : count ? (
+        <>
+          <form method="post" action={action} data-swap>
+            <input type="hidden" name="published" value="1" />
+            <button id="on-web" class="btn btn--strong">Zobrazit na webu</button>
+          </form>
+          {preview ? (
+            <a class="btn" href={`${ROOT}/${sel.id}/preview`}>
+              Náhled
+            </a>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
 
 /** "3. díl: Prstýnek", or just "3. díl" when its title only repeats the show's. */
 function partLabel(showTitle: string, idx: number, partTitle: string | null): string {
@@ -55,7 +87,7 @@ function DeleteSelection({ sel, count, iconOnly }: { sel: SelectionRow; count: n
 function ListPage({ rows }: { rows: Awaited<ReturnType<typeof adminListSelections>> }) {
   return (
     <>
-      <PageHead title="Výběry" lead="Sestavené seznamy pořadů. Na hlavní stránce webu jsou v tomhle pořadí.">
+      <PageHead title="Výběry" lead="Sestavené seznamy pořadů. V tomhle pořadí jsou na hlavní stránce webu, pod doporučeními.">
         {rows.length ? (
           <a class="btn btn--l btn--strong" href={`${ROOT}/new`}>
             <Icon name="plus" cls="icon--s" />
@@ -92,7 +124,7 @@ function ListPage({ rows }: { rows: Awaited<ReturnType<typeof adminListSelection
 }
 
 /** Name, description and picture: the same for a new selection and an existing one. */
-function Details({ sel, shown, children }: { sel?: SelectionRow; shown: string | null; children?: Child }) {
+function Details({ sel }: { sel?: SelectionRow }) {
   return (
     <form class="form" method="post" action={sel ? `${ROOT}/${sel.id}` : ROOT} enctype="multipart/form-data">
       <Control label="Název" id="title">
@@ -103,8 +135,7 @@ function Details({ sel, shown, children }: { sel?: SelectionRow; shown: string |
           {sel?.description ?? ""}
         </textarea>
       </Control>
-      <ThumbnailField current={sel} shown={shown} automatic="Bez vlastního obrázku se použije obálka prvního pořadu." />
-      {children}
+      <ThumbnailField current={sel} shown={sel ? thumbnailUrl(sel) : null} automatic="Nepovinný, na webu je na stránce výběru vedle názvu." />
       <div class="form__end">
         <button class="btn btn--l btn--strong">{sel ? "Uložit" : "Založit výběr"}</button>
       </div>
@@ -116,7 +147,7 @@ function NewPage() {
   return (
     <div class="narrow">
       <PageHead title="Nový výběr" to={{ href: ROOT, label: "Výběry" }} lead="Pořady do něj přidáte, až bude založený." />
-      <Details shown={null} />
+      <Details />
     </div>
   );
 }
@@ -130,8 +161,7 @@ interface Picker {
   parts?: Awaited<ReturnType<typeof adminShowParts>>;
 }
 
-function EditPage({ sel, items, shown, picker }: { sel: SelectionRow; items: Items; shown: string | null; picker: Picker }) {
-  const canPublish = items.length > 0 || sel.published;
+function EditPage({ sel, items, picker }: { sel: SelectionRow; items: Items; picker: Picker }) {
   return (
     <>
       <PageHead
@@ -144,16 +174,7 @@ function EditPage({ sel, items, shown, picker }: { sel: SelectionRow; items: Ite
           </span>
         }
       >
-        {sel.published ? (
-          <a class="btn" href={`${SITE_URL}/vyber/${sel.slug}`} target="_blank" rel="noopener">
-            Výběr na webu
-            <Icon name="external" cls="icon--s" />
-          </a>
-        ) : (
-          <a class="btn" href={`${ROOT}/${sel.id}/preview`}>
-            Náhled
-          </a>
-        )}
+        <Publish sel={sel} count={items.length} />
       </PageHead>
       <div class="editor">
         <div class="editor__main">
@@ -185,7 +206,9 @@ function EditPage({ sel, items, shown, picker }: { sel: SelectionRow; items: Ite
                 })}
               </ol>
             ) : (
-              <p class="muted">Výběr je zatím prázdný. Najděte první pořad níže.</p>
+              <p class="muted">
+                {sel.published ? "Výběr je prázdný, a tak se na webu neukazuje. Najděte pořad níže." : "Výběr je zatím prázdný. Najděte první pořad níže, potom půjde výběr zobrazit na webu."}
+              </p>
             )}
           </section>
           <section id="add" aria-label="Přidat pořad">
@@ -198,15 +221,7 @@ function EditPage({ sel, items, shown, picker }: { sel: SelectionRow; items: Ite
         </div>
         <div class="editor__side">
           <h2 class="vh">Údaje o výběru</h2>
-          <Details sel={sel} shown={shown}>
-            <div id="publish" data-live>
-              <label class="check">
-                <input type="checkbox" name="published" value="1" checked={sel.published} disabled={!canPublish} />
-                Zobrazit na webu
-              </label>
-              {canPublish ? null : <p class="hint">Půjde to, až ve výběru bude aspoň jeden pořad.</p>}
-            </div>
-          </Details>
+          <Details sel={sel} />
           <div class="apart">
             <DeleteSelection sel={sel} count={items.length} />
           </div>
@@ -289,7 +304,7 @@ function PreviewPage({ sel, items }: { sel: SelectionRow; items: Items }) {
   return (
     <>
       <PageHead title={sel.title} lead={sel.description} to={{ href: `${ROOT}/${sel.id}`, label: "Zpět na úpravy" }}>
-        <State published={sel.published} />
+        <Publish sel={sel} count={items.length} preview={false} />
       </PageHead>
       {items.length ? (
         <div class="show-grid">
@@ -324,8 +339,7 @@ function PreviewPage({ sel, items }: { sel: SelectionRow; items: Items }) {
 function parseSel(body: Record<string, unknown>) {
   const title = typeof body.title === "string" ? body.title.trim() : "";
   const description = typeof body.description === "string" && body.description.trim() ? body.description.trim() : null;
-  const published = body.published === "1" || body.published === "on";
-  return { title, description, published };
+  return { title, description };
 }
 
 const saveThumbnail = (id: number, body: Record<string, unknown>, current: Thumbnail) =>
@@ -343,7 +357,7 @@ adminSelections.post("/", async (c) => {
   const body = await c.req.parseBody();
   const data = parseSel(body);
   if (!data.title) return back(c, `${ROOT}/new`);
-  const id = await adminCreateSelection({ ...data, published: false }); // can't publish an empty selection
+  const id = await adminCreateSelection(data);
   const error = await saveThumbnail(id, body, { thumbnailUrl: null, thumbnailCid: null });
   return back(c, `${ROOT}/${id}`, error ? { error } : { flash: "Výběr je založený" });
 });
@@ -356,8 +370,7 @@ adminSelections.get("/:id", async (c) => {
   const q = c.req.query("q")?.trim();
   const picked = c.req.query("showId") ? await adminGetShow(Number(c.req.query("showId"))) : null;
   const picker: Picker = picked ? { q, show: picked, parts: await adminShowParts(picked.id) } : { q, results: q ? await adminSearchShows(q) : undefined };
-  const shown = thumbnailUrl(sel) ?? items[0]?.artworkUrl ?? null; // as the public site does
-  return show(c, sel.title, <EditPage sel={sel} items={items} shown={shown} picker={picker} />);
+  return show(c, sel.title, <EditPage sel={sel} items={items} picker={picker} />);
 });
 
 adminSelections.get("/:id/preview", async (c) => {
@@ -373,10 +386,17 @@ adminSelections.post("/:id", async (c) => {
   const sel = await adminGetSelection(id);
   if (!sel) return back(c, ROOT);
   if (!data.title) return back(c, `${ROOT}/${id}`, { error: "Výběr musí mít název. Nic se neuložilo." });
-  const tooSoon = data.published && !(await adminGetSelectionItems(id)).length;
-  await adminUpdateSelection(id, { ...data, published: data.published && !tooSoon });
-  const error = (await saveThumbnail(id, body, sel)) ?? (tooSoon ? `${NO_SHOWS} Ostatní změny jsou uložené.` : undefined);
+  await adminUpdateSelection(id, data);
+  const error = await saveThumbnail(id, body, sel);
   return back(c, `${ROOT}/${id}`, error ? { error } : { flash: "Uloženo" });
+});
+
+adminSelections.post("/:id/publish", async (c) => {
+  const id = Number(c.req.param("id"));
+  const published = (await c.req.parseBody()).published === "1";
+  if (published && !(await adminGetSelectionItems(id)).length) return back(c, `${ROOT}/${id}`, { error: "Výběr zatím nemá žádné pořady." });
+  await adminUpdateSelection(id, { published });
+  return back(c, `${ROOT}/${id}`, { flash: published ? "Výběr je teď na hlavní stránce webu" : "Výběr už na webu není" });
 });
 
 adminSelections.post("/:id/delete", async (c) => {
@@ -398,7 +418,7 @@ adminSelections.post("/:id/items", async (c) => {
   const add = `${ROOT}/${id}#add`;
   if (!Number.isFinite(showId)) return back(c, add);
   try {
-    if (await adminAddItem(id, showId, partId)) return back(c, add, { flash: "Přidáno do výběru" });
+    if (await adminAddItem(id, showId, partId)) return back(c, add, { flash: (await adminGetSelection(id))?.published ? "Přidáno do výběru" : "Přidáno. Na webu výběr zatím není." });
     return back(c, add, { error: partId == null ? "Tento pořad už ve výběru je." : "Tento díl už ve výběru je." });
   } catch {
     return back(c, add, { error: "Pořad se nepodařilo přidat." }); // e.g. a show or díl that is gone

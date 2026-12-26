@@ -333,7 +333,7 @@ export const selections = sqliteTable(
     title: text("title").notNull(),
     description: text("description"),
     thumbnailCid: text("thumbnail_cid"), // pinned cover (later phase); resolves via gateway
-    thumbnailUrl: text("thumbnail_url"), // escape-hatch URL; else falls back to first item's artwork
+    thumbnailUrl: text("thumbnail_url"), // escape-hatch URL; without either there's no picture on the site
     published: integer("published", { mode: "boolean" }).notNull().default(false),
     position: integer("position").notNull().default(0), // order among selections
     ...timestamps,
