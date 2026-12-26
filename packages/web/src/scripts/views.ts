@@ -373,7 +373,7 @@ function mostPlayed(data: ListResult, period: Period, when: string, cards: CardO
   );
 }
 
-/** "Co k poslechu" home section — newest editorial picks. Hidden when there are none. */
+/** "Co k poslechu" home section — the first of the editor's picks. Hidden when there are none. */
 function recommendationsSection(items: RecommendationItem[], total: number): string {
   if (!items.length) return "";
   return (
@@ -397,15 +397,7 @@ function selectionsSection(sels: Awaited<ReturnType<typeof api.selections>>): st
   return `<section aria-label="Výběry"><div class="head"><h2>Výběry</h2></div><ul class="tiles" role="list">${tiles}</ul></section>`;
 }
 
-/** Recency bucket for the all-page grouping (half-open ranges, newest-first). */
-function recBucket(createdAt: string): string {
-  const age = Date.now() - new Date(createdAt).getTime();
-  if (age < 7 * DAY) return "Tento týden";
-  if (age < 30 * DAY) return "Poslední měsíc";
-  return "Starší";
-}
-
-/** /co-k-poslechu — all recommendations, newest-first, grouped by recency bucket. */
+/** /co-k-poslechu — all recommendations, in the editor's order as on the home page. */
 export async function recommendationsAllView(params: URLSearchParams): Promise<ViewResult> {
   const page = params.get("page") ? Number(params.get("page")) : 1;
   const title = "Co k poslechu";
@@ -413,15 +405,11 @@ export async function recommendationsAllView(params: URLSearchParams): Promise<V
   if (!res.items.length) {
     return { title, html: `<section>${pageHead(title)}${emptyState("Zatím žádná doporučení", "Až nějaké přibude, najdete ho tady.", TO_SHOWS)}</section>` };
   }
-  const groups = new Map<string, RecommendationItem[]>();
-  for (const it of res.items) {
-    const b = recBucket(it.createdAt);
-    groups.set(b, [...(groups.get(b) ?? []), it]);
-  }
-  const body = [...groups]
-    .map(([name, items]) => `<h2 class="subhead">${name}</h2><ul class="show-grid" role="list">${items.map((it) => showCard(it, { note: it.description })).join("")}</ul>`)
-    .join("");
-  return { title: paged(title, page), html: `<section>${pageHead(title)}${body}${pagination(res.page, res.pageSize, res.total, "/co-k-poslechu?")}</section>` };
+  const cards = res.items.map((it, i) => showCard(it, { note: it.description, heading: "h2", load: i < 6 ? "now" : "lazy" })).join("");
+  return {
+    title: paged(title, page),
+    html: `<section>${pageHead(title)}<ul class="show-grid" role="list">${cards}</ul>${pagination(res.page, res.pageSize, res.total, "/co-k-poslechu?")}</section>`,
+  };
 }
 
 /** Dedicated page for one selection — its shows in the usual card grid. */

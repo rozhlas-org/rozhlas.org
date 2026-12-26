@@ -15,7 +15,7 @@ import {
   type CategoryGroupRow,
 } from "../queries.ts";
 import { dots } from "./format.ts";
-import { back, Control, Cover, DeleteForm, Empty, Icon, Move, page, PageHead, SITE_URL, State } from "./layout.tsx";
+import { back, Control, Cover, DeleteForm, direction, Empty, Icon, Move, page, PageHead, SITE_URL, State } from "./layout.tsx";
 import { applyThumbnail, ThumbnailField, thumbnailUrl } from "./thumbnail.tsx";
 
 // Admin CRUD for category groups (the "Kategorie" tiles on the public site), at
@@ -239,6 +239,6 @@ adminCategoryGroups.post("/:id/delete", async (c) => {
 
 adminCategoryGroups.post("/:id/reorder", async (c) => {
   const id = Number(c.req.param("id"));
-  await adminReorderCategoryGroup(id, (await c.req.parseBody()).dir === "1" ? 1 : -1);
+  await adminReorderCategoryGroup(id, await direction(c));
   return back(c, `${ROOT}#grp-${id}`);
 });

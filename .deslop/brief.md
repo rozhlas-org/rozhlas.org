@@ -103,6 +103,8 @@ shows there after the API is rebuilt, so look at the admin as well.
 - **The overview** answers one question first: is everything running? Problems are named with a
   link to where they are solved. The last 24 hours are drawn on the tuning scale, a tick per run.
 - **Pages work without JavaScript** as links and forms; `assets/client.ts` only swaps in what changed.
+- **Order:** a list with arrows is in the order the site shows it in. A new recommendation goes
+  first, a new selection or category last.
 - **Deleting** is kept away from saving and asks first, saying what goes and what stays.
 - **State** is said in words; only a failure has a colour (red, with an icon).
 - **Bull Board** is a finished app, only dressed: `assets/board.css` maps its variables to our

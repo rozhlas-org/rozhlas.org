@@ -270,6 +270,9 @@ export function Move({ action, id, what, first, last }: { action: string; id: st
   );
 }
 
+/** Which way a <Move> was pressed. */
+export const direction = async (c: Context): Promise<-1 | 1> => ((await c.req.parseBody()).dir === "1" ? 1 : -1);
+
 /** Deletes after a question (client.ts opens the dialog below): what will go, and what won't. */
 export function DeleteForm({ action, label, question, consequence, iconOnly }: { action: string; label: string; question: string; consequence: string; iconOnly?: boolean }) {
   return (

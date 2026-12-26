@@ -73,11 +73,10 @@ export interface ListResult {
   pageSize: number;
 }
 
-/** A recommended show card ("Co k poslechu"): the show card + editorial note + curation time. */
+/** A recommended show card ("Co k poslechu"): the show card + editorial note. */
 export interface RecommendationItem extends ShowListItem {
   recId: number;
   description: string | null;
-  createdAt: string;
 }
 export interface RecommendationResult {
   items: RecommendationItem[];
