@@ -21,7 +21,7 @@ import {
   type SelectionRow,
 } from "../queries.ts";
 import { day, dots } from "./format.ts";
-import { back, Control, Cover, DeleteForm, Empty, Icon, Move, page, PageHead, SearchField, showUrl, SITE_URL, State, TakeButton, Taken } from "./layout.tsx";
+import { back, Control, Cover, DeleteForm, direction, Empty, Icon, Move, page, PageHead, SearchField, showUrl, SITE_URL, State, TakeButton, Taken } from "./layout.tsx";
 import { applyThumbnail, ThumbnailField, thumbnailUrl, type Thumbnail } from "./thumbnail.tsx";
 
 // Admin CRUD for editorial selections ("Výběry"), at /admin/selections: a title, a description, a
@@ -383,8 +383,6 @@ adminSelections.post("/:id/delete", async (c) => {
   await adminDeleteSelection(Number(c.req.param("id")));
   return back(c, ROOT, { flash: "Výběr je smazaný" });
 });
-
-const direction = async (c: Context): Promise<-1 | 1> => ((await c.req.parseBody()).dir === "1" ? 1 : -1);
 
 adminSelections.post("/:id/reorder", async (c) => {
   const id = Number(c.req.param("id"));

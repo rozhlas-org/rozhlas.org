@@ -369,8 +369,8 @@ export type SelectionItem = typeof selectionItems.$inferSelect;
 
 /**
  * Editorial "recommendations" (Co k poslechu) — operator picks an existing show with an
- * optional "why listen" note. A time feed: ordered purely by createdAt (no manual position),
- * newest 5 shown on the home page, all listed on /co-k-poslechu grouped by recency.
+ * optional "why listen" note. A new one goes first, then the operator moves them around;
+ * the first 5 are on the home page, all of them on /co-k-poslechu.
  */
 export const recommendations = sqliteTable(
   "recommendations",
@@ -381,11 +381,11 @@ export const recommendations = sqliteTable(
       .references(() => shows.id, { onDelete: "cascade" }),
     description: text("description"), // optional "why listen" note
     published: integer("published", { mode: "boolean" }).notNull().default(true),
+    position: integer("position").notNull().default(0), // order among recommendations
     ...timestamps,
   },
   (t) => ({
-    // access path: WHERE published ORDER BY created_at DESC
-    publishedCreatedIdx: index("recommendations_published_created_idx").on(t.published, t.createdAt),
+    publishedPosIdx: index("recommendations_published_pos_idx").on(t.published, t.position),
     // a show is recommended at most once
     showUnique: uniqueIndex("recommendations_show_unique").on(t.showId),
   }),

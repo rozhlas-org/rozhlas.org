@@ -7,17 +7,18 @@ import {
   adminCreateRecommendation,
   adminUpdateRecommendation,
   adminDeleteRecommendation,
+  adminReorderRecommendation,
   adminSearchShows,
   type AdminShow,
   type RecommendationAdminRow,
 } from "../queries.ts";
 import { day, dots, shortDay } from "./format.ts";
-import { back, Control, Cover, DeleteForm, Empty, Icon, page, PageHead, SearchField, showUrl, State, TakeButton, Taken } from "./layout.tsx";
+import { back, Control, Cover, DeleteForm, direction, Empty, Icon, Move, page, PageHead, SearchField, showUrl, State, TakeButton, Taken } from "./layout.tsx";
 
 // Admin CRUD for editorial recommendations ("Co k poslechu"), at /admin/recommendations. A
 // recommendation = an existing show + an optional "why listen" note; created by picking a show,
-// then the note/publish are edited. Ordered by creation time (no manual reorder). Mutations are
-// POST → redirect.
+// then the note/publish are edited. The list is in the order the site shows them in; a new one goes
+// first. Mutations are POST → redirect.
 
 const ROOT = "/admin/recommendations";
 
@@ -38,7 +39,7 @@ function DeleteRecommendation({ rec, iconOnly }: { rec: RecommendationAdminRow; 
 function ListPage({ rows }: { rows: RecommendationAdminRow[] }) {
   return (
     <>
-      <PageHead title="Doporučení" lead="Na webu v sekci Co k poslechu, nejnovější první.">
+      <PageHead title="Doporučení" lead="Na webu v sekci Co k poslechu, v tomhle pořadí. Na hlavní stránce je prvních pět.">
         {rows.length ? (
           <a class="btn btn--l btn--strong" href={`${ROOT}/new`}>
             <Icon name="plus" cls="icon--s" />
@@ -46,31 +47,34 @@ function ListPage({ rows }: { rows: RecommendationAdminRow[] }) {
           </a>
         ) : null}
       </PageHead>
-      {rows.length ? (
-        <ul class="rows">
-          {rows.map((r) => {
-            const t = splitTitle(r.title);
-            return (
-              <li class="row">
-                <Cover url={r.artworkUrl} />
-                <div class="row__text">
-                  <a class="row__link" href={`${ROOT}/${r.id}`} title={r.title}>
-                    {t.name}
-                  </a>
-                  <p class="row__meta">{dots([t.by, r.showName, `přidáno ${shortDay(r.createdAt)}`])}</p>
-                  {r.description ? <p class="row__note">{r.description}</p> : null}
-                </div>
-                <div class="row__end">
-                  <State published={r.published} problem={r.published && !r.playable ? "Nejde přehrát" : null} />
-                  <DeleteRecommendation rec={r} iconOnly />
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <Empty title="Zatím nic nedoporučujete" text="Vyberte pořad, který stojí za poslech, a připište proč." action={{ href: `${ROOT}/new`, label: "Vybrat pořad" }} />
-      )}
+      <div id="list" data-live>
+        {rows.length ? (
+          <ul class="rows">
+            {rows.map((r, i) => {
+              const t = splitTitle(r.title);
+              return (
+                <li class="row" id={`rec-${r.id}`}>
+                  <Cover url={r.artworkUrl} />
+                  <div class="row__text">
+                    <a class="row__link" href={`${ROOT}/${r.id}`} title={r.title}>
+                      {t.name}
+                    </a>
+                    <p class="row__meta">{dots([t.by, r.showName, `přidáno ${shortDay(r.createdAt)}`])}</p>
+                    {r.description ? <p class="row__note">{r.description}</p> : null}
+                  </div>
+                  <div class="row__end">
+                    <State published={r.published} problem={r.published && !r.playable ? "Nejde přehrát" : null} />
+                    <Move action={`${ROOT}/${r.id}/reorder`} id={`rec-${r.id}`} what={t.name} first={i === 0} last={i === rows.length - 1} />
+                    <DeleteRecommendation rec={r} iconOnly />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <Empty title="Zatím nic nedoporučujete" text="Vyberte pořad, který stojí za poslech, a připište proč." action={{ href: `${ROOT}/new`, label: "Vybrat pořad" }} />
+        )}
+      </div>
     </>
   );
 }
@@ -214,4 +218,10 @@ adminRecommendations.post("/:id", async (c) => {
 adminRecommendations.post("/:id/delete", async (c) => {
   await adminDeleteRecommendation(Number(c.req.param("id")));
   return back(c, ROOT, { flash: "Doporučení je smazané" });
+});
+
+adminRecommendations.post("/:id/reorder", async (c) => {
+  const id = Number(c.req.param("id"));
+  await adminReorderRecommendation(id, await direction(c));
+  return back(c, `${ROOT}#rec-${id}`);
 });

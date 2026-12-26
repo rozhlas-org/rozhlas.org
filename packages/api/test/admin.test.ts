@@ -7,12 +7,15 @@ import { ago, day, dayTime, dots, evenSchedule, formatBytes, percent, splitSourc
 
 const { adminAuth, adminAuthRoutes, sameOrigin } = await import("../src/admin-auth.ts");
 const { adminAssets, ASSETS } = await import("../src/admin/assets.ts");
+const { adminRecommendations } = await import("../src/admin/recommendations.tsx");
 const { adminSelections } = await import("../src/admin/selections.tsx");
+const { apiRoutes } = await import("../src/routes/api.ts");
 
 const admin = new Hono()
   .use("/admin/*", sameOrigin, adminAuth)
   .route("/", adminAuthRoutes)
   .route("/admin/assets", adminAssets)
+  .route("/admin/recommendations", adminRecommendations)
   .route("/admin/selections", adminSelections);
 
 let cookie = "";
@@ -101,6 +104,40 @@ test("a selection goes on the web only with a show in it", async () => {
   const page = await (await get(url)).text();
   expect(page).toContain("Na &lt;večer&gt;");
   expect(page).toContain('title="Karel Čapek: Krakatit"');
+});
+
+test("the site shows recommendations in the order set here, a new one first", async () => {
+  const root = "/admin/recommendations";
+  const onSite = async (query = "") => (await (await apiRoutes.request(`/recommendations${query}`)).json()).items.map((it: any) => it.slug);
+  const id: Record<string, string> = {};
+  for (const [i, slug] of ["a", "b", "c"].entries()) {
+    sqlite.run("INSERT INTO shows(id, source_key, source_id, slug, title, created_at, updated_at) VALUES (?1, 'rec', ?2, ?2, ?2, 0, 0)", [11 + i, slug]);
+    const made = await post(root, { showId: `${11 + i}` });
+    id[slug] = made.headers.get("location")!.match(/\/(\d+)\?/)![1]!;
+  }
+  const move = (slug: string, dir: string) => post(`${root}/${id[slug]}/reorder`, { dir });
+  expect(await onSite()).toEqual(["c", "b", "a"]);
+  await move("a", "-1");
+  await move("c", "1");
+  expect(await onSite()).toEqual(["a", "c", "b"]);
+  await move("a", "-1"); // it's at the end of the list already
+  await move("b", "1");
+  expect(await onSite()).toEqual(["a", "c", "b"]);
+  expect(await onSite("?limit=2")).toEqual(["a", "c"]); // the home page
+
+  const list = await (await get(root)).text();
+  expect([...list.matchAll(/<li class="row" id="rec-(\d+)"/g)].map((m) => m[1])).toEqual([id.a, id.c, id.b]);
+  await post(`${root}/${id.a}`, {}); // off the web
+  expect(await onSite()).toEqual(["c", "b"]);
+});
+
+test("a show moves only among those of its own selection", async () => {
+  const items = (sel: number) => sqlite.query<{ id: number }, [number]>("SELECT id FROM selection_items WHERE selection_id = ? ORDER BY position, id").all(sel).map((r) => r.id);
+  sqlite.run("INSERT INTO selections(id, slug, title, created_at, updated_at) VALUES (101, 's1', 's1', 0, 0), (102, 's2', 's2', 0, 0)");
+  for (const showId of ["11", "12"]) for (const sel of [101, 102]) await post(`/admin/selections/${sel}/items`, { showId });
+  const [before, others] = [items(101), items(102)];
+  await post(`/admin/selections/items/${before[1]}/reorder`, { dir: "-1" });
+  expect([items(101), items(102)]).toEqual([[before[1]!, before[0]!], others]);
 });
 
 test("the site's theme.ts leaves the icons of our theme button alone", async () => {

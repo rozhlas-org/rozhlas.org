@@ -139,8 +139,8 @@ apiRoutes.get("/selections/:slug", async (c) => {
   return c.json(sel);
 });
 
-// Recommendations ("Co k poslechu") — published only, newest-first. `?limit=5` → the home
-// page's top picks (+ total, to decide whether to show "all"); `?page=N` → the paginated
+// Recommendations ("Co k poslechu") — published only, in the operator's order. `?limit=5` → the
+// home page's top picks (+ total, to decide whether to show "all"); `?page=N` → the paginated
 // /co-k-poslechu page. `no-cache` so admin edits show immediately (mirrors selections).
 apiRoutes.get("/recommendations", async (c) => {
   const limitQ = c.req.query("limit");

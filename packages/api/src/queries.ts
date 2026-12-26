@@ -612,15 +612,22 @@ export async function adminDeleteSelection(id: number): Promise<void> {
   await db.delete(selections).where(eq(selections.id, id)); // cascades items
 }
 
-/** Swap a selection's position with its neighbour (-1 up / +1 down). */
-export async function adminReorderSelection(id: number, dir: -1 | 1): Promise<void> {
-  const rows = await db.select({ id: selections.id, position: selections.position }).from(selections).orderBy(asc(selections.position), asc(selections.id));
+/** Swap a row's position with its neighbour's (-1 up / +1 down) in the list that `among` cuts out. */
+async function reorder(
+  table: typeof selections | typeof selectionItems | typeof recommendations | typeof categoryGroups,
+  id: number,
+  dir: -1 | 1,
+  among?: SQL,
+): Promise<void> {
+  const rows = await db.select({ id: table.id, position: table.position }).from(table).where(among).orderBy(asc(table.position), asc(table.id));
   const i = rows.findIndex((r) => r.id === id);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= rows.length) return;
-  await db.update(selections).set({ position: rows[j]!.position }).where(eq(selections.id, rows[i]!.id));
-  await db.update(selections).set({ position: rows[i]!.position }).where(eq(selections.id, rows[j]!.id));
+  const [row, neighbour] = [rows[i], rows[i + dir]];
+  if (!row || !neighbour) return;
+  await db.update(table).set({ position: neighbour.position }).where(eq(table.id, row.id));
+  await db.update(table).set({ position: row.position }).where(eq(table.id, neighbour.id));
 }
+
+export const adminReorderSelection = (id: number, dir: -1 | 1): Promise<void> => reorder(selections, id, dir);
 
 /** Add a show (whole or one díl) to a selection. De-dups (NULL part_id isn't caught by the
  *  unique index in SQLite). Returns false if it's already present. */
@@ -651,17 +658,7 @@ export async function adminRemoveItem(itemId: number): Promise<void> {
 
 export async function adminReorderItem(itemId: number, dir: -1 | 1): Promise<void> {
   const [item] = await db.select().from(selectionItems).where(eq(selectionItems.id, itemId)).limit(1);
-  if (!item) return;
-  const rows = await db
-    .select({ id: selectionItems.id, position: selectionItems.position })
-    .from(selectionItems)
-    .where(eq(selectionItems.selectionId, item.selectionId))
-    .orderBy(asc(selectionItems.position), asc(selectionItems.id));
-  const i = rows.findIndex((r) => r.id === itemId);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= rows.length) return;
-  await db.update(selectionItems).set({ position: rows[j]!.position }).where(eq(selectionItems.id, rows[i]!.id));
-  await db.update(selectionItems).set({ position: rows[i]!.position }).where(eq(selectionItems.id, rows[j]!.id));
+  if (item) await reorder(selectionItems, itemId, dir, eq(selectionItems.selectionId, item.selectionId));
 }
 
 const adminShowLabel = { id: shows.id, title: shows.title, showName: shows.showName, publishedAt: shows.publishedAt };
@@ -717,7 +714,7 @@ export interface RecommendationItem extends ShowListItem {
 
 const REC_PAGE_SIZE = 30; // page-mode (all-page); homepage passes an explicit `limit`
 
-/** Public list of published recommendations, newest-first. `limit` → page 1 with that page
+/** Public list of published recommendations, in the operator's order. `limit` → page 1 with that page
  *  size (homepage, clamped to 24); else paginated at REC_PAGE_SIZE (the /co-k-poslechu page). */
 export async function listRecommendations(opts: { limit?: number; page?: number }): Promise<{
   items: RecommendationItem[];
@@ -741,7 +738,7 @@ export async function listRecommendations(opts: { limit?: number; page?: number 
     })
     .from(recommendations)
     .where(eq(recommendations.published, true))
-    .orderBy(desc(recommendations.createdAt), desc(recommendations.id))
+    .orderBy(asc(recommendations.position), asc(recommendations.id))
     .limit(pageSize)
     .offset((page - 1) * pageSize);
 
@@ -810,7 +807,7 @@ export async function adminListRecommendations(): Promise<RecommendationAdminRow
     })
     .from(recommendations)
     .innerJoin(shows, eq(recommendations.showId, shows.id))
-    .orderBy(desc(recommendations.createdAt), desc(recommendations.id));
+    .orderBy(asc(recommendations.position), asc(recommendations.id));
   const ids = rows.map((r) => r.showId);
   const artByShow = await artworkForShows(ids);
   const playable = await playableShows(ids);
@@ -839,8 +836,8 @@ export async function adminGetRecommendation(id: number): Promise<Recommendation
   return { ...row, artworkUrl: (await artworkForShows(ids)).get(row.showId) ?? null, playable: (await playableShows(ids)).has(row.showId) };
 }
 
-/** Create a recommendation. Returns the new id, or null if the show is already recommended
- *  (unique(show_id)) — the caller surfaces a friendly message (mirrors adminAddItem). */
+/** Create a recommendation, before the others. Returns the new id, or null if the show is already
+ *  recommended (unique(show_id)) — the caller surfaces a friendly message (mirrors adminAddItem). */
 export async function adminCreateRecommendation(
   showId: number,
   description: string | null,
@@ -852,9 +849,10 @@ export async function adminCreateRecommendation(
     .where(eq(recommendations.showId, showId))
     .limit(1);
   if (dup) return null;
+  const [m] = await db.select({ min: sql<number>`coalesce(min(${recommendations.position}), 1)` }).from(recommendations);
   const [r] = await db
     .insert(recommendations)
-    .values({ showId, description, published })
+    .values({ showId, description, published, position: m!.min - 1 })
     .returning({ id: recommendations.id });
   return r!.id;
 }
@@ -872,6 +870,8 @@ export async function adminUpdateRecommendation(
 export async function adminDeleteRecommendation(id: number): Promise<void> {
   await db.delete(recommendations).where(eq(recommendations.id, id));
 }
+
+export const adminReorderRecommendation = (id: number, dir: -1 | 1): Promise<void> => reorder(recommendations, id, dir);
 
 // ===================== Category groups (Kategorie tiles) =====================
 
@@ -1028,14 +1028,7 @@ export async function adminDeleteCategoryGroup(id: number): Promise<void> {
   await db.delete(categoryGroups).where(eq(categoryGroups.id, id)); // cascades programmes
 }
 
-export async function adminReorderCategoryGroup(id: number, dir: -1 | 1): Promise<void> {
-  const rows = await db.select({ id: categoryGroups.id, position: categoryGroups.position }).from(categoryGroups).orderBy(asc(categoryGroups.position), asc(categoryGroups.id));
-  const i = rows.findIndex((r) => r.id === id);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= rows.length) return;
-  await db.update(categoryGroups).set({ position: rows[j]!.position }).where(eq(categoryGroups.id, rows[i]!.id));
-  await db.update(categoryGroups).set({ position: rows[i]!.position }).where(eq(categoryGroups.id, rows[j]!.id));
-}
+export const adminReorderCategoryGroup = (id: number, dir: -1 | 1): Promise<void> => reorder(categoryGroups, id, dir);
 
 /** Replace a group's programme set (checkbox form posts the full selection). */
 export async function adminSetGroupProgrammes(groupId: number, programmes: string[]): Promise<void> {
