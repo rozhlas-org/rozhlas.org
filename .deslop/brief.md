@@ -34,6 +34,10 @@ often in the dark. Many visitors are locked out of playback and only browse.
   or taken out with its ✕ (with a mouse it shows under it), and from two rows up "Odebrat vše" in
   the heading's line takes out all of them, also those that didn't fit. That never deletes the
   place in a recording, playing the show again brings its row back, and "Vrátit" undoes it.
+- **What the operator picked** is playable right on the home page, as rows of covers above the list:
+  "Co k poslechu", then every selection ("Výběr") under its own name. The name leads to the
+  selection's page. Five shows of each fit there; when it has more, a link says how many. A picture
+  of its own, if it has one, is on its page only: over a row of covers it would look like a show.
 - **The most played** ("Nejposlouchanější") are counted over the last 24 hours; other periods are
   chips that show only with this sorting. Sorting hides nothing: what was played in the period goes
   first, the rest follows under its own heading, and an empty period is said in a sentence.
@@ -105,6 +109,9 @@ shows there after the API is rebuilt, so look at the admin as well.
 - **Pages work without JavaScript** as links and forms; `assets/client.ts` only swaps in what changed.
 - **Order:** a list with arrows is in the order the site shows it in. A new recommendation goes
   first, a new selection or category last.
+- **A new selection** isn't on the site until its main button "Zobrazit na webu" is pressed, right
+  under the name and only when there is a show in it. Saving the details doesn't change that. What
+  isn't on the site says "Není na webu", so nobody looks for it there.
 - **Deleting** is kept away from saving and asks first, saying what goes and what stays.
 - **State** is said in words; only a failure has a colour (red, with an icon).
 - **Bull Board** is a finished app, only dressed: `assets/board.css` maps its variables to our

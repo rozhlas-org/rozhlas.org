@@ -124,9 +124,9 @@ apiRoutes.get("/sources", async (c) => c.json(await listSources()));
 // Bulk URL list consumed by the static sitemap build (web/src/pages/sitemap.xml.ts).
 apiRoutes.get("/sitemap-urls", async (c) => c.json(await sitemapUrls()));
 
-// Editorial selections ("Výběry") — published only. Tiles on the main page + a
+// Editorial selections ("Výběry") — published only. A row of shows each on the main page + a
 // dedicated page per selection. `no-cache` so an operator's admin edit/delete/publish
-// shows up immediately (tiny payload; revalidates rather than serving stale for 5 min).
+// shows up immediately (small payload; revalidates rather than serving stale for 5 min).
 apiRoutes.get("/selections", async (c) => {
   c.header("Cache-Control", "no-cache");
   return c.json(await listPublishedSelections());

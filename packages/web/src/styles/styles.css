@@ -344,7 +344,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 }
 .show-card__art { grid-area: art; align-self: start; }
 .show-card__text { grid-area: text; }
-.show-card__title, .tile :is(h2, h3) { font: 600 1rem/1.25rem var(--font-ui); text-wrap: wrap; }
+.show-card__title, .tile h2 { font: 600 1rem/1.25rem var(--font-ui); text-wrap: wrap; }
 .show-card__link { text-decoration: none; }
 .show-card__meta { margin-top: var(--s1); color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
 /* side by side the texts keep to one height, a row shows all of them */
@@ -396,7 +396,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 }
 @media (min-width: 40em) and (pointer: fine) { .show-card__tools .icon-btn { width: 2.25rem; height: 2.25rem; } }
 
-/* picks ("Co k poslechu"): covers side by side, swiped on a phone */
+/* picks ("Co k poslechu", a selection): covers side by side, swiped on a phone */
 .rail {
   display: grid;
   grid-auto-flow: column;
@@ -422,7 +422,7 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 .rail .show-card__tools { margin-right: calc(-1 * var(--s2)); }
 .rail .show-card__tools .icon-btn { width: 2.5rem; }
 @media (min-width: 53.75em) {
-  .rail { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: var(--s8) var(--s6); margin: 0; padding: 0; overflow: visible; }
+  .rail { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: var(--s8) var(--s6); margin: 0; padding: 0; overflow: visible; }
   .rail > .show-card {
     grid-template-columns: 10rem minmax(0, 1fr);
     grid-template-areas: "art text" "art tools";
@@ -433,14 +433,14 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
   .rail .show-card__title { font: 700 1.25rem/1.5rem var(--font-title); }
 }
 
-/* selections and category groups: a cover, a name, a count */
+/* category groups: a cover, a name, a count */
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s6) var(--s4); }
 .tile { position: relative; }
 .tile a { text-decoration: none; }
 .tile a::after { border-radius: var(--r-m); }
 .tile .cover { border-radius: var(--r-m); margin-bottom: var(--s3); }
 .tile p { color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
-.tile :is(h2, h3) + p { margin-top: var(--s1); }
+.tile h2 + p { margin-top: var(--s1); }
 @media (min-width: 40em) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s8) var(--s6); } }
 @media (hover: hover) and (pointer: fine) { .tile:hover a { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 0.2em; } }
 
@@ -449,10 +449,20 @@ mark { background: var(--mark); color: var(--on-mark); border-radius: var(--r-xs
 .head > a, .head > .muted { flex: none; font-size: 0.875rem; line-height: 1.25rem; }
 /* on the heading's baseline, and the line stays as high as without it; a longer question may take two lines */
 .head > .btn { align-self: center; top: 0.1875rem; margin: -0.625rem calc(-1 * var(--s2)) -0.625rem 0; line-height: 1rem; white-space: normal; text-align: center; }
+/* a selection: its name leads to its page, a few words about it are under the name */
+.head h2 a { display: inline-block; position: relative; text-decoration: none; }
+.head h2 a::after { content: ""; position: absolute; inset: -0.5rem 0; }
+.head h2 .icon { display: inline-block; margin-left: var(--s1); color: var(--muted); vertical-align: -0.1875rem; }
+.head + .lead { margin: calc(-1 * var(--s3)) 0 var(--s4); }
+@media (hover: hover) and (pointer: fine) { .head h2 a:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 0.2em; } }
 .lead { max-width: 60ch; margin-top: var(--s2); color: var(--muted); text-wrap: pretty; }
 .back { display: inline-flex; align-items: center; gap: var(--s1); min-height: 2.75rem; margin-left: -4px; color: var(--muted); font-size: 0.875rem; font-weight: 600; text-decoration: none; }
 .page-head { margin-bottom: var(--s6); }
 .page-head .chips { margin-top: var(--s4); }
+.page-head__pictured { display: flex; align-items: center; gap: var(--s4); margin-bottom: var(--s8); }
+.page-head__pictured .cover { flex: none; width: clamp(6rem, 20vw, 10rem); border-radius: var(--r-m); }
+@media (min-width: 40em) { .page-head__pictured { gap: var(--s6); } }
+.page-head__facts { margin-top: var(--s2); color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); margin-bottom: var(--s5); }
 .toolbar > .icon-btn { margin-left: auto; }
 .toolbar > .chips { flex: 1 0 100%; } /* the period: under the sorting, on a wide screen beside it */

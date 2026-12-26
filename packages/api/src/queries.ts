@@ -344,22 +344,16 @@ export async function showIdBySlug(slug: string): Promise<number | null> {
 
 export type SelectionRow = typeof selections.$inferSelect;
 
-export interface SelectionListItem {
-  slug: string;
-  title: string;
-  description: string | null;
-  thumbnailUrl: string | null;
-  itemCount: number;
-}
 export interface SelectionItemView extends ShowListItem {
   partIdx: number | null; // set = a specific díl
   partTitle: string | null;
 }
-export interface SelectionDetail {
+export interface SelectionView {
   slug: string;
   title: string;
   description: string | null;
-  thumbnailUrl: string | null;
+  thumbnailUrl: string | null; // its own picture, if it was given one
+  itemCount: number;
   items: SelectionItemView[];
 }
 
@@ -389,7 +383,7 @@ async function itemCounts(ids: number[]): Promise<Map<number, number>> {
   return map;
 }
 
-/** Resolve each selection's thumbnail URL: own CID → own URL → first item's show artwork. */
+/** A picture for each selection in the admin's list: own CID → own URL → first item's show artwork. */
 async function thumbForSelections(rows: SelectionRow[]): Promise<Map<number, string | null>> {
   const map = new Map<number, string | null>();
   const needFallback: number[] = [];
@@ -415,103 +409,70 @@ async function thumbForSelections(rows: SelectionRow[]): Promise<Map<number, str
   return map;
 }
 
-/** Public: published selections, ordered, with itemCount + resolved thumbnail. Skips empties. */
-export async function listPublishedSelections(): Promise<SelectionListItem[]> {
+/** How many shows of a selection the home page has room for. */
+const SHELF_ITEMS = 5;
+
+/** Public: the published selections in the operator's order, each with its first shows. Skips empties. */
+export async function listPublishedSelections(): Promise<SelectionView[]> {
   const rows = await db
     .select()
     .from(selections)
     .where(eq(selections.published, true))
     .orderBy(asc(selections.position), asc(selections.id));
-  if (!rows.length) return [];
-  const counts = await itemCounts(rows.map((r) => r.id));
-  const thumbs = await thumbForSelections(rows);
-  const out: SelectionListItem[] = [];
-  for (const s of rows) {
-    const n = counts.get(s.id) ?? 0;
-    if (n === 0) continue; // defensive: never surface an empty selection
-    out.push({ slug: s.slug, title: s.title, description: s.description, thumbnailUrl: thumbs.get(s.id) ?? null, itemCount: n });
-  }
-  return out;
+  const views = await Promise.all(rows.map((s) => selectionView(s, SHELF_ITEMS)));
+  return views.filter((s) => s.items.length);
 }
 
-/** Hydrate a list of selection items (array — preserves order + duplicate shows). */
-async function hydrateItems(
-  items: { showId: number; partId: number | null }[],
-): Promise<SelectionItemView[]> {
-  if (!items.length) return [];
-  const showIds = [...new Set(items.map((i) => i.showId))];
-  const showRows = await db
-    .select({
-      id: shows.id,
-      slug: shows.slug,
-      title: shows.title,
-      showName: shows.showName,
-      source: shows.sourceKey,
-      publishedAt: shows.publishedAt,
-      durationSec: shows.durationSec,
-      plays: shows.plays,
-      displays: shows.displays,
-    })
-    .from(shows)
-    .where(inArray(shows.id, showIds));
-  const showMap = new Map(showRows.map((r) => [r.id, r]));
-  const audio = await audioForShows(showIds);
-  const partsByShow = await streamablePartsForShows(showIds);
-  const partDurByShow = await partDurationSums(showIds);
-  const art = await artworkForShows(showIds);
-  const partIds = items.map((i) => i.partId).filter((x): x is number => x != null);
-  const partMap = new Map<number, { idx: number; title: string | null }>();
-  if (partIds.length) {
-    const pr = await db
-      .select({ id: showParts.id, idx: showParts.idx, title: showParts.title })
-      .from(showParts)
-      .where(inArray(showParts.id, partIds));
-    for (const p of pr) partMap.set(p.id, { idx: p.idx, title: p.title });
-  }
-  const out: SelectionItemView[] = [];
-  for (const it of items) {
-    const r = showMap.get(it.showId);
-    if (!r) continue; // half-cascaded / deleted show — skip defensively
-    const a = audio.get(it.showId);
-    const part = it.partId != null ? partMap.get(it.partId) : undefined;
-    out.push({
-      slug: r.slug,
-      title: r.title,
-      showName: r.showName,
-      source: r.source,
-      publishedAt: r.publishedAt,
-      // whole-show item → sum of parts; a pinned díl keeps the show's stored value (its own
-      // part duration isn't fetched here — a separate, pre-existing concern).
-      durationSec: (it.partId == null ? partDurByShow.get(it.showId) : undefined) ?? a?.durationSec ?? r.durationSec ?? null,
-      artworkUrl: art.get(it.showId) ?? null,
-      streamable: a?.streamable ?? false,
-      streamablePartCount: partsByShow.get(it.showId) ?? 0,
-      streamUrl: a?.ipfsCid ? streamUrl(a.ipfsCid) : null,
-      plays: r.plays,
-      displays: r.displays,
-      partIdx: part?.idx ?? null,
-      partTitle: part?.title ?? null,
-    });
-  }
-  return out;
-}
-
-/** Public: a published selection by slug + its hydrated items. null if missing/unpublished. */
-export async function getPublishedSelection(slug: string): Promise<SelectionDetail | null> {
+/** Public: a published selection by slug with all its shows. null if missing/unpublished. */
+export async function getPublishedSelection(slug: string): Promise<SelectionView | null> {
   const [s] = await db
     .select()
     .from(selections)
     .where(and(eq(selections.slug, slug), eq(selections.published, true)))
     .limit(1);
-  if (!s) return null;
+  return s ? selectionView(s) : null;
+}
+
+/** A selection for the public site, with its first `limit` shows or all of them. */
+async function selectionView(s: SelectionRow, limit?: number): Promise<SelectionView> {
   const rows = await db
     .select({ showId: selectionItems.showId, partId: selectionItems.partId })
     .from(selectionItems)
     .where(eq(selectionItems.selectionId, s.id))
     .orderBy(asc(selectionItems.position), asc(selectionItems.id));
-  const items = await hydrateItems(rows);
-  const thumb = (await thumbForSelections([s])).get(s.id) ?? null;
-  return { slug: s.slug, title: s.title, description: s.description, thumbnailUrl: thumb, items };
+  return {
+    slug: s.slug,
+    title: s.title,
+    description: s.description,
+    thumbnailUrl: streamUrl(s.thumbnailCid) ?? s.thumbnailUrl,
+    itemCount: rows.length,
+    items: await hydrateItems(rows.slice(0, limit)),
+  };
+}
+
+/** The shows of these items in the same order. One may be there more than once, by its díly. */
+async function hydrateItems(items: { showId: number; partId: number | null }[]): Promise<SelectionItemView[]> {
+  const byId = await showItemsByIds([...new Set(items.map((i) => i.showId))]);
+  const partIds = items.flatMap((i) => i.partId ?? []);
+  const parts = partIds.length
+    ? await db
+        .select({
+          id: showParts.id,
+          idx: showParts.idx,
+          title: showParts.title,
+          durationSec: sql<number | null>`coalesce(${audioFiles.durationSec}, ${showParts.durationSec})`,
+        })
+        .from(showParts)
+        .leftJoin(audioFiles, eq(audioFiles.partId, showParts.id))
+        .where(inArray(showParts.id, partIds))
+    : [];
+  const partById = new Map(parts.map((p) => [p.id, p]));
+  return items.flatMap(({ showId, partId }) => {
+    const show = byId.get(showId);
+    if (!show) return []; // deleted a moment ago
+    const part = partId == null ? undefined : partById.get(partId);
+    return { ...show, durationSec: part ? part.durationSec : show.durationSec, partIdx: part?.idx ?? null, partTitle: part?.title ?? null };
+  });
 }
 
 // ---- admin (write + draft-inclusive reads) ----
@@ -576,24 +537,21 @@ async function uniqueSelectionSlug(title: string): Promise<string> {
 export interface SelectionInput {
   title: string;
   description: string | null;
-  published: boolean;
 }
 
+/** A new selection comes last and isn't on the web yet. */
 export async function adminCreateSelection(data: SelectionInput): Promise<number> {
   const slug = await uniqueSelectionSlug(data.title);
   const [m] = await db.select({ max: sql<number>`coalesce(max(${selections.position}), 0)` }).from(selections);
   const [r] = await db
     .insert(selections)
-    .values({ slug, title: data.title, description: data.description, published: data.published, position: (m?.max ?? 0) + 1 })
+    .values({ ...data, slug, position: (m?.max ?? 0) + 1 })
     .returning({ id: selections.id });
   return r!.id;
 }
 
-export async function adminUpdateSelection(id: number, data: SelectionInput): Promise<void> {
-  await db
-    .update(selections)
-    .set({ title: data.title, description: data.description, published: data.published })
-    .where(eq(selections.id, id));
+export async function adminUpdateSelection(id: number, data: Partial<SelectionInput & { published: boolean }>): Promise<void> {
+  await db.update(selections).set(data).where(eq(selections.id, id));
 }
 
 /** Set a selection's thumbnail. The two fields are mutually exclusive: a pinned

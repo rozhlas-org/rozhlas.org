@@ -34,18 +34,15 @@ export interface ShowListItem {
   partTitle?: string | null;
 }
 
+/** A list the operator put together. */
 export interface Selection {
   slug: string;
   title: string;
   description: string | null;
+  /** Its own picture, if it was given one. */
   thumbnailUrl: string | null;
   itemCount: number;
-}
-export interface SelectionDetail {
-  slug: string;
-  title: string;
-  description: string | null;
-  thumbnailUrl: string | null;
+  /** The first few on the home page, all of them on its own page. */
   items: ShowListItem[];
 }
 
@@ -219,7 +216,7 @@ export const api = {
     getJSON<TranscriptSearchResult>("/api/transcript-search", { q, programme }),
   programmes: () => getJSON<Programme[]>("/api/programmes"),
   selections: () => getJSON<Selection[]>("/api/selections"),
-  selection: (slug: string) => getJSON<SelectionDetail>(`/api/selections/${encodeURIComponent(slug)}`),
+  selection: (slug: string) => getJSON<Selection>(`/api/selections/${encodeURIComponent(slug)}`),
   categoryGroups: () => getJSON<CategoryGroup[]>("/api/category-groups"),
   categoryGroup: (slug: string, page?: number) =>
     getJSON<CategoryGroupDetail>(`/api/category-groups/${encodeURIComponent(slug)}`, { page }),

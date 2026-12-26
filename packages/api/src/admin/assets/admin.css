@@ -29,6 +29,7 @@
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s4); }
 .page-head > :first-child { flex: 1 1 20rem; min-width: 0; }
 .head { flex-wrap: wrap; }
+.page-head__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .page-head__state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 .narrow { max-width: 44rem; }
 .back + h1 { margin-top: var(--s1); }

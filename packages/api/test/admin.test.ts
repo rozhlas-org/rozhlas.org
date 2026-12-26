@@ -87,23 +87,55 @@ test("refuses changes sent from elsewhere", async () => {
 
 test("a selection goes on the web only with a show in it", async () => {
   const origin = "https://admin.example";
-  const made = await post("/admin/selections", { title: "Na <večer>", published: "1" }, { origin });
+  const made = await post("/admin/selections", { title: "Na <večer>" }, { origin });
   const url = new URL(made.headers.get("location")!, origin).pathname;
-  const published = () => row("SELECT published FROM selections").published;
-  expect(published()).toBe(0);
-  expect((await post(url, { title: "Na <večer>", published: "1" }, { origin })).headers.get("location")).toContain("error=");
-  expect(published()).toBe(0);
+  const publish = async (published: string) => (await post(`${url}/publish`, { published }, { origin })).headers.get("location");
+  const button = async () => (await (await get(url)).text()).match(/Zobrazit na webu|Skrýt z webu/)?.[0];
+  const onSite = async () => (await (await apiRoutes.request("/selections")).json()).map((s: any) => s.title);
+  expect(await button()).toBeUndefined();
+  expect(await publish("1")).toContain("error=");
 
   // Adding from the results keeps the search.
   const added = await post(`${url}/items`, { showId: "7" }, { origin, referer: `${origin}${url}?q=krakatit` });
   expect(added.headers.get("location")).toContain("q=krakatit");
   expect((await post(`${url}/items`, { showId: "7" }, { origin })).headers.get("location")).toContain("error="); // it's there already
-  await post(url, { title: "Na <večer>", published: "1" }, { origin });
-  expect(published()).toBe(1);
+  expect([await button(), await onSite()]).toEqual(["Zobrazit na webu", []]);
+  await publish("1");
+  await post(url, { title: "Na <noc>" }, { origin }); // saving the details doesn't take it down
+  expect([await button(), await onSite()]).toEqual(["Skrýt z webu", ["Na <noc>"]]);
 
   const page = await (await get(url)).text();
-  expect(page).toContain("Na &lt;večer&gt;");
+  expect(page).toContain("Na &lt;noc&gt;");
   expect(page).toContain('title="Karel Čapek: Krakatit"');
+  await publish("0");
+  expect(await onSite()).toEqual([]);
+});
+
+test("the home page gets a selection with its first shows, its own page with all of them", async () => {
+  const site = async (path: string) => (await apiRoutes.request(`/selections${path}`)).json();
+  const shows = [31, 32, 33, 34, 35, 36];
+  for (const id of shows) sqlite.run("INSERT INTO shows(id, source_key, source_id, slug, title, created_at, updated_at) VALUES (?1, 'sel', ?2, ?2, ?2, 0, 0)", [id, `p${id}`]);
+  sqlite.run("INSERT INTO artworks(show_id, ipfs_cid, created_at, updated_at) VALUES (31, 'obalka', 0, 0)");
+  for (const [idx, sec] of [[1, 100], [2, 250]] as const) {
+    sqlite.run("INSERT INTO show_parts(id, show_id, idx, title, created_at, updated_at) VALUES (?1, 31, ?2, 'Díl', 0, 0)", [310 + idx, idx]);
+    sqlite.run("INSERT INTO audio_files(show_id, part_id, duration_sec, streamable, created_at, updated_at) VALUES (31, ?, ?, 1, 0, 0)", [310 + idx, sec]);
+  }
+  sqlite.run("INSERT INTO selections(id, slug, title, published, position, created_at, updated_at) VALUES (201, 'druhy', 'Druhý', 1, 9, 0, 0), (202, 'prvni', 'První', 1, 8, 0, 0), (203, 'prazdny', 'Prázdný', 1, 7, 0, 0), (204, 'rozdelany', 'Rozdělaný', 0, 6, 0, 0)");
+  const add = (sel: number, show: number, part: number | null, position: number) =>
+    sqlite.run("INSERT INTO selection_items(selection_id, show_id, part_id, position, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)", [sel, show, part, position]);
+  add(201, 31, 312, 1); // only the second díl, and the whole show after it
+  shows.forEach((id, i) => add(201, id, null, i + 2));
+  add(202, 32, null, 1);
+  add(204, 32, null, 1);
+
+  const [first, second, ...others] = await site("");
+  expect([first.slug, second.slug, others]).toEqual(["prvni", "druhy", []]);
+  expect([second.itemCount, second.items.length]).toEqual([7, 5]);
+  expect(second.items.slice(0, 3).map((it: any) => [it.slug, it.partIdx, it.durationSec])).toEqual([["p31", 2, 250], ["p31", null, 350], ["p32", null, null]]);
+  expect(second.thumbnailUrl).toBeNull(); // only a picture of its own, not a show's cover
+
+  expect((await site("/druhy")).items.map((it: any) => it.slug)).toEqual(["p31", "p31", "p32", "p33", "p34", "p35", "p36"]);
+  expect((await apiRoutes.request("/selections/rozdelany")).status).toBe(404);
 });
 
 test("the site shows recommendations in the order set here, a new one first", async () => {

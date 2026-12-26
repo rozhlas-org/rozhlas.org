@@ -232,7 +232,7 @@ export function State({ published, problem }: { published: boolean; problem?: st
       Na webu
     </span>
   ) : (
-    <span class="tag tag--draft">Koncept</span>
+    <span class="tag tag--draft">Není na webu</span>
   );
 }
 
