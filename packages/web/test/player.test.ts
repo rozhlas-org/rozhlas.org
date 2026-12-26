@@ -14,7 +14,7 @@ const file = (cid: string) => ({ container: null, codec: null, durationSec: 1000
 /** A show with so many díly; "x2" is the file of the second one, "x" the only one. */
 const show = (slug: string, parts = 0): ShowDetail => ({
   slug, title: slug, description: null, showName: null, source: "s", publishedAt: null, durationSec: null, artworkUrl: null,
-  plays: 0, displays: 0, people: [], categories: [], audio: parts ? [] : [file(slug)],
+  plays: 0, displays: 0, categories: [], audio: parts ? [] : [file(slug)],
   parts: Array.from({ length: parts }, (_, i) => ({ idx: i + 1, title: null, durationSec: 1000, audio: file(`${slug}${i + 1}`) })),
 });
 let archive: Record<string, ShowDetail>;

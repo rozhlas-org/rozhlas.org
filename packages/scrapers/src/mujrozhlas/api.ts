@@ -33,6 +33,26 @@ function nextLink(json: any): string | null {
   return typeof n === "string" ? n : (n?.href ?? null);
 }
 
+async function getJson(ctx: ScrapeCtx, url: string): Promise<any> {
+  const timeout = AbortSignal.timeout(PER_FETCH_MS);
+  const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+  const res = await ctx.fetch(url, { headers: { accept: ACCEPT }, signal });
+  if (!res.ok) throw new Error(`mujrozhlas ${res.status} for ${url}`);
+  // Hard-time the body read: fetch's AbortSignal doesn't reliably abort a hung
+  // res.json() in Bun, which would wedge the whole crawl.
+  return Promise.race([
+    res.json(),
+    new Promise<never>((_, rej) => setTimeout(() => rej(new Error("body read timeout")), PER_FETCH_MS)),
+  ]);
+}
+
+/** A serial's own description ("" when it has none). It ends with the credits, which its díly
+ *  usually leave out. */
+export async function serialDescription(ctx: ScrapeCtx, uuid: string): Promise<string> {
+  const json = await getJson(ctx, `${API}/serials/${uuid}`);
+  return json?.data?.attributes?.description ?? "";
+}
+
 /**
  * Yield the episodes of a show or a serial, page by page. Honors ctx.signal (stop promptly),
  * ctx.maxFetches (budget), reports each page via onPage(fetched), and throws on a
@@ -56,18 +76,9 @@ export async function* iterateEpisodes(
   const cutoff = stopBefore?.getTime();
   while (url) {
     if (ctx.signal?.aborted || fetches >= max) return;
-    const timeout = AbortSignal.timeout(PER_FETCH_MS);
-    const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-    const res = await ctx.fetch(url, { headers: { accept: ACCEPT }, signal });
+    const json = await getJson(ctx, url);
     fetches++;
     onPage();
-    if (!res.ok) throw new Error(`mujrozhlas ${res.status} for ${url}`);
-    // Hard-time the body read: fetch's AbortSignal doesn't reliably abort a hung
-    // res.json() in Bun, which would wedge the whole crawl.
-    const json: any = await Promise.race([
-      res.json(),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("body read timeout")), PER_FETCH_MS)),
-    ]);
     for (const ep of (json.data ?? []) as ApiEpisode[]) {
       if (cutoff != null && ep.attributes.since) {
         const t = new Date(ep.attributes.since).getTime();

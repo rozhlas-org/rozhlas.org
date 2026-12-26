@@ -1,5 +1,5 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { cleanDescription, db, schema, showSlug, slugify } from "@rozhlas/core";
+import { cleanDescription, db, personSlug, readCredits, schema, showSlug, slugify } from "@rozhlas/core";
 import type { ScrapedPart, ScrapedShow } from "@rozhlas/scrapers";
 
 const { shows, showParts, audioFiles, people, showPeople, categories, showCategories, artworks } = schema;
@@ -94,7 +94,7 @@ function save(tx: Tx, sourceKey: string, s: ScrapedShow): SaveShowResult {
     tx.update(shows).set(want).where(eq(shows.id, showId)).run();
   }
 
-  for (const p of s.people ?? []) savePerson(tx, showId, p);
+  savePeople(tx, showId, want);
   for (const title of s.categories ?? []) saveCategory(tx, showId, title);
   const artworkId = s.artworkUrl ? saveCover(tx, showId, s.artworkUrl, !!s.partial) : null;
   return { showId, mirrored: false, textChanged, acquire, artworkId };
@@ -171,10 +171,27 @@ function saveAudio(tx: Tx, showId: number, partId: number | null, media: { kind:
   return prev.cid === null ? [prev.id] : [];
 }
 
-function savePerson(tx: Tx, showId: number, p: { name: string; role: string }): void {
-  tx.insert(people).values({ name: p.name }).onConflictDoNothing().run();
-  const { id } = tx.select({ id: people.id }).from(people).where(eq(people.name, p.name)).get()!;
-  tx.insert(showPeople).values({ showId, personId: id, role: p.role }).onConflictDoNothing().run();
+/** Who made the show, as its stored text says. */
+export function savePeople(tx: Tx, showId: number, text: Parameters<typeof readCredits>[0]): void {
+  const want = new Map(readCredits(text).people.map((p) => [`${p.role} ${personSlug(p.name)}`, p]));
+  const stored = tx
+    .select({ personId: people.id, slug: people.slug, role: showPeople.role })
+    .from(showPeople)
+    .innerJoin(people, eq(people.id, showPeople.personId))
+    .where(eq(showPeople.showId, showId))
+    .all();
+  for (const { personId, slug, role } of stored) {
+    if (want.delete(`${role} ${slug}`)) continue;
+    tx.delete(showPeople)
+      .where(and(eq(showPeople.showId, showId), eq(showPeople.personId, personId), eq(showPeople.role, role)))
+      .run();
+  }
+  for (const { name, role } of want.values()) {
+    const slug = personSlug(name);
+    tx.insert(people).values({ slug, name }).onConflictDoNothing().run();
+    const { id } = tx.select({ id: people.id }).from(people).where(eq(people.slug, slug)).get()!;
+    tx.insert(showPeople).values({ showId, personId: id, role }).run();
+  }
 }
 
 function saveCategory(tx: Tx, showId: number, title: string): void {

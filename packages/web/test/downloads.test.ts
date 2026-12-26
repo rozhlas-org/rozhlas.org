@@ -10,7 +10,7 @@ const SIZE = 1000;
 const url = (cid: string) => `https://ipfs.rozhlas.org/ipfs/${cid}`;
 const show = (slug: string, cids: string[], cover = `cover-${slug}`, transcripts = 0): ShowDetail => ({
   slug, title: slug, description: null, showName: null, source: "s", publishedAt: null, durationSec: null, artworkUrl: url(cover),
-  plays: 0, displays: 0, people: [], categories: [], audio: [],
+  plays: 0, displays: 0, categories: [], audio: [],
   parts: cids.map((cid, i) => ({ idx: i + 1, title: null, durationSec: 60, audio: { container: null, codec: null, durationSec: 60, sizeBytes: SIZE, streamable: true, cid, streamUrl: url(cid), hasTranscript: i < transcripts } })),
 });
 

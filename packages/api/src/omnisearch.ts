@@ -2,6 +2,7 @@ import { sqlite, toFtsQuery, type KnnHit } from "@rozhlas/core";
 import { embedQuery } from "./query-embed.ts";
 import { ftsMatchAsync, knnShowsAsync, poolTimeouts } from "./vec-pool.ts";
 import { showItemsByIds, type ShowListItem } from "./queries.ts";
+import { findPeople, type FoundPerson } from "./people.ts";
 import { transcriptLegs, refineStartSec, type TranscriptShowHit } from "./transcript-search.ts";
 import { parseIntent, type Intent } from "./intent.ts";
 import { buildExcerpt, fold, queryTerms } from "./text.ts";
@@ -63,6 +64,8 @@ function allWordsExact(folded: string, words: string[]): boolean {
 
 export interface OmniResult {
   intent: Intent;
+  /** Whom the query names; on the first page only. */
+  people: FoundPerson[];
   items: ShowListItem[];
   total: number; // diversified result count across all pages (for "load more")
   hasMore: boolean; // another page exists after this offset+limit
@@ -265,5 +268,6 @@ export async function omnisearch(
     const snip = snips.get(id);
     return snip ? { ...it, snippet: snip } : it;
   });
-  return { intent, items, total, hasMore: offset + limit < total, vectorHits, ftsHits };
+  const people = offset ? [] : findPeople(query);
+  return { intent, people, items, total, hasMore: offset + limit < total, vectorHits, ftsHits };
 }

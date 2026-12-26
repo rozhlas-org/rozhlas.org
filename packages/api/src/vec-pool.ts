@@ -45,7 +45,8 @@ let nextId = 1;
 const slots: Slot[] = [];
 
 function spawn(): Slot {
-  const worker = new Worker(new URL("./vec-worker.ts", import.meta.url));
+  // Left out, `env` is what the process started with, and the tests set their database only later.
+  const worker = new Worker(new URL("./vec-worker.ts", import.meta.url), { env: process.env as Record<string, string> });
   const slot: Slot = { worker, pending: new Map() };
   worker.onmessage = (e: MessageEvent<PoolResponse>) => {
     const p = slot.pending.get(e.data.id);

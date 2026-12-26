@@ -7,6 +7,7 @@ import {
   index,
   primaryKey,
 } from "drizzle-orm/sqlite-core";
+import type { Role } from "../credits.ts";
 
 /** Common timestamp columns (stored as unix-ms integers). */
 const timestamps = {
@@ -96,11 +97,12 @@ export const showParts = sqliteTable(
   (t) => ({ partUnique: uniqueIndex("show_parts_unique").on(t.showId, t.idx) }),
 );
 
-/** Hosts / authors / guests. */
+/** Who wrote, performs in or directed the shows. Read out of their texts (credits.ts), never edited:
+ *  worker/scripts/fill-people.ts builds both tables again. */
 export const people = sqliteTable("people", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  name: text("name").notNull().unique(),
-  ...timestamps,
+  slug: text("slug").notNull().unique(), // personSlug(): the same for "Tatjana" and "Taťjana Medvecká"
+  name: text("name").notNull(),
 });
 
 export const showPeople = sqliteTable(
@@ -112,9 +114,12 @@ export const showPeople = sqliteTable(
     personId: integer("person_id")
       .notNull()
       .references(() => people.id, { onDelete: "cascade" }),
-    role: text("role"), // host / author / guest
+    role: text("role").$type<Role>().notNull(),
   },
-  (t) => ({ pk: primaryKey({ columns: [t.showId, t.personId, t.role] }) }),
+  (t) => ({
+    pk: primaryKey({ columns: [t.showId, t.personId, t.role] }),
+    personIdx: index("show_people_person_idx").on(t.personId, t.role, t.showId),
+  }),
 );
 
 export const categories = sqliteTable("categories", {

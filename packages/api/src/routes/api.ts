@@ -18,6 +18,7 @@ import {
   type Period,
   type SortKey,
 } from "../queries.ts";
+import { getPerson, linkedSlugs, listPeople, relatedShows, ROLES, showCredits } from "../people.ts";
 import { omnisearch } from "../omnisearch.ts";
 import { transcriptSearch } from "../transcript-search.ts";
 
@@ -36,6 +37,9 @@ apiRoutes.get("/", (c) =>
     endpoints: [
       "/api/shows?q=&programme=&source=&sort=added|plays&period=24h|7d|30d|all&page=",
       "/api/shows/:slug",
+      "/api/shows/:slug/related",
+      "/api/people?role=author|performer|director",
+      "/api/people/:slug?role=&page=",
       "/api/search?q=",
       "/api/omnisearch?q=",
       "/api/programmes",
@@ -78,7 +82,7 @@ apiRoutes.get("/shows/:slug", async (c) => {
   const show = await getShowBySlug(c.req.param("slug"));
   if (!show) return c.json({ error: "not found" }, 404);
   c.header("Cache-Control", CATALOGUE_CACHE);
-  return c.json(show);
+  return c.json({ ...show, ...showCredits(show) });
 });
 
 // Transcript(s) for a show, grouped by part — lazy-loaded by the "Přepis" toggle.
@@ -88,8 +92,14 @@ apiRoutes.get("/shows/:slug/transcript", async (c) => {
   return c.json({ parts });
 });
 
-// "Podobné pořady" — nearest shows by stored embedding (local KNN, no API call).
-// Stable results → cache. Lazy below-fold fetch from the detail page.
+// Below a show: others by its authors and "Podobné pořady", the nearest by stored embedding (local
+// KNN, no API call). Stable results → cache. Lazy below-fold fetch from the detail page.
+apiRoutes.get("/shows/:slug/related", async (c) => {
+  c.header("Cache-Control", "public, max-age=3600");
+  return c.json(await relatedShows(c.req.param("slug")));
+});
+
+// The similar ones alone, for the site from before 2026-12-26, which phones may still have.
 apiRoutes.get("/shows/:slug/similar", async (c) => {
   const id = await showIdBySlug(c.req.param("slug"));
   const limit = Math.min(12, Math.max(1, Math.trunc(Number(c.req.query("limit"))) || 8));
@@ -109,6 +119,21 @@ apiRoutes.post("/shows/:slug/display", async (c) => {
   return c.body(null, 204);
 });
 
+// Authors, performers or directors by surname, and what one of them made.
+apiRoutes.get("/people", (c) => {
+  const role = ROLES.find((r) => r === c.req.query("role")) ?? "author";
+  c.header("Cache-Control", CATALOGUE_CACHE);
+  return c.json(listPeople(role));
+});
+
+apiRoutes.get("/people/:slug", async (c) => {
+  const { role, page } = c.req.query();
+  const person = await getPerson(c.req.param("slug"), { role, page: page ? Number(page) : undefined });
+  if (!person) return c.json({ error: "not found" }, 404);
+  c.header("Cache-Control", CATALOGUE_CACHE);
+  return c.json(person);
+});
+
 apiRoutes.get("/search", async (c) => {
   const q = c.req.query("q") ?? "";
   const page = c.req.query("page");
@@ -122,7 +147,7 @@ apiRoutes.get("/programmes", async (c) => {
 });
 apiRoutes.get("/sources", async (c) => c.json(await listSources()));
 // Bulk URL list consumed by the static sitemap build (web/src/pages/sitemap.xml.ts).
-apiRoutes.get("/sitemap-urls", async (c) => c.json(await sitemapUrls()));
+apiRoutes.get("/sitemap-urls", async (c) => c.json({ ...(await sitemapUrls()), people: linkedSlugs() }));
 
 // Editorial selections ("Výběry") — published only. A row of shows each on the main page + a
 // dedicated page per selection. `no-cache` so an operator's admin edit/delete/publish

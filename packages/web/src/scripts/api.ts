@@ -82,6 +82,39 @@ export interface RecommendationResult {
   pageSize: number;
 }
 
+export type Role = "author" | "performer" | "director";
+export interface Person {
+  slug: string;
+  name: string;
+  /** How many shows they have here. */
+  count: number;
+}
+export interface ListedPerson extends Person {
+  surname: string;
+  /** What the surname is listed under: "C", "Č", "Ch"… */
+  letter: string;
+}
+/** A page of somebody's shows: in one role, or in any when `role` is null. */
+export interface PersonDetail extends ListResult, Person {
+  roles: { role: Role; count: number }[];
+  role: Role | null;
+}
+
+/** Who made a show, read out of its texts. */
+export interface Credits {
+  /** The description without the credits at its end, and those line by line. */
+  about: string;
+  lines: { label: string; text: string }[];
+  /** Those who have a page, by the name that stands in the texts. */
+  people: { name: string; slug: string; role: Role }[];
+}
+
+/** Where to go from a show: others by its authors, then what is like it. */
+export interface Related {
+  authors: (Person & { items: ShowListItem[] })[];
+  similar: ShowListItem[];
+}
+
 export interface AudioFile {
   container: string | null;
   codec: string | null;
@@ -119,7 +152,7 @@ export interface ShowDetail {
   artworkUrl: string | null;
   plays: number;
   displays: number;
-  people: { name: string; role: string | null }[];
+  credits?: Credits; // shows downloaded before 2026-12-26 don't have it
   categories: { key: string; title: string }[];
   // Serialized shows (četba) have parts (one audio per díl); podcasts use `audio`.
   parts: ShowPart[];
@@ -139,6 +172,8 @@ export interface Intent {
 
 export interface OmniResult {
   intent: Intent;
+  /** Whom the query names; on the first page. */
+  people?: Person[];
   items: ShowListItem[];
   total: number; // diversified result count across all pages
   hasMore: boolean; // another page exists after this offset
@@ -208,8 +243,10 @@ export const api = {
   show: (slug: string) => getJSON<ShowDetail>(`/api/shows/${encodeURIComponent(slug)}`),
   showTranscript: (slug: string) =>
     getJSON<{ parts: ShowTranscriptPart[] }>(`/api/shows/${encodeURIComponent(slug)}/transcript`),
-  similar: (slug: string, limit?: number) =>
-    getJSON<ShowListItem[]>(`/api/shows/${encodeURIComponent(slug)}/similar`, { limit }),
+  related: (slug: string) => getJSON<Related>(`/api/shows/${encodeURIComponent(slug)}/related`),
+  people: (role: Role) => getJSON<ListedPerson[]>("/api/people", { role }),
+  person: (slug: string, p: { role?: string; page?: number }) =>
+    getJSON<PersonDetail>(`/api/people/${encodeURIComponent(slug)}`, p),
   omnisearch: (q: string, offset = 0) =>
     getJSON<OmniResult>("/api/omnisearch", offset ? { q, offset } : { q }),
   transcriptSearch: (q: string, programme?: string) =>

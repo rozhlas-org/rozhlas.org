@@ -1,5 +1,6 @@
+import { cleanDescription } from "@rozhlas/core/util";
 import type { Scraper, ScrapeCtx, ScrapedShow, ScrapedPart, MediaSource } from "../types.ts";
-import { iterateEpisodes, type ApiEpisode } from "./api.ts";
+import { iterateEpisodes, serialDescription, type ApiEpisode } from "./api.ts";
 import { enumerateShows, type HubConfig } from "./hub.ts";
 
 // API-based station source: fetches a show's episodes from the mujRozhlas JSON:API
@@ -50,6 +51,7 @@ export interface SerialAcc {
   showName: string;
   title?: string; // the serial's own title, when the API links it
   totalParts?: number; // how many díly the API says it has
+  description?: string; // its own; undefined when it couldn't be read
   episodes: { part: ScrapedPart; description?: string; artworkUrl?: string }[];
 }
 
@@ -94,6 +96,11 @@ export function addMissingParts(g: SerialAcc, all: ApiEpisode[]): number {
   return added;
 }
 
+/** The one that says more: usually the serial's own with the credits, but a díl's can be the better one. */
+export function longerDescription(a: string, b: string): string {
+  return cleanDescription(b).length > cleanDescription(a).length ? b : a;
+}
+
 /** Fold a serial's episodes into one multi-part show; serial-level fields come from the
  *  earliest díl that has them. */
 export function serialToShow(g: SerialAcc): ScrapedShow {
@@ -103,13 +110,13 @@ export function serialToShow(g: SerialAcc): ScrapedShow {
   return {
     sourceId: g.sourceId,
     title: g.title ?? parts[0]?.title ?? "(untitled)",
-    description: eps.find((e) => e.description)?.description,
+    description: longerDescription(g.description ?? "", eps.find((e) => e.description)?.description ?? ""),
     showName: g.showName,
     publishedAt: aired.length ? new Date(Math.max(...aired.map(Number))) : undefined,
     durationSec: parts.reduce((n, p) => n + (p.durationSec ?? 0), 0) || undefined,
     artworkUrl: eps.find((e) => e.artworkUrl)?.artworkUrl,
     parts,
-    partial: parts[0]?.idx !== 1,
+    partial: parts[0]?.idx !== 1 || g.description === undefined,
     raw: { serial: g.sourceId, parts: parts.length },
   };
 }
@@ -224,11 +231,19 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
         }
       }
 
-      // A díl can be published days after its air date (Klíma's Sternenhoch: díl 13 is dated
-      // five days before the rest), i.e. already outside the incremental window — so read the
-      // whole serial whenever this run saw fewer díly than it has.
       for (const g of serials.values()) {
         if (ctx.signal?.aborted) break;
+        try {
+          g.description = await serialDescription(ctx, g.sourceId);
+          fetched++;
+          beat();
+        } catch (err) {
+          if (ctx.signal?.aborted) break;
+          ctx.log.warn("serial record failed", { serial: g.sourceId, err: String(err) });
+        }
+        // A díl can be published days after its air date (Klíma's Sternenhoch: díl 13 is dated
+        // five days before the rest), i.e. already outside the incremental window — so read the
+        // whole serial whenever this run saw fewer díly than it has.
         const seenParts = new Set(g.episodes.map((e) => e.part.idx ?? e.part.media.url)).size;
         if (seenParts >= (g.totalParts ?? Infinity)) continue;
         try {

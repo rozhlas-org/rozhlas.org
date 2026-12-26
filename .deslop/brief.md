@@ -38,6 +38,13 @@ often in the dark. Many visitors are locked out of playback and only browse.
   "Co k poslechu", then every selection ("Výběr") under its own name. The name leads to the
   selection's page. Five shows of each fit there; when it has more, a link says how many. A picture
   of its own, if it has one, is on its page only: over a row of covers it would look like a show.
+- **People:** a name leads to everything else by that person, so only those with at least two shows
+  have a link, a place in the lists and in search. On a show's page it's the author above the title
+  and the credits, which leave the description and get a line each. Under the show come more by its
+  author: "Karel Čapek: další pořady", the name first, so that it needn't be declined. A person with
+  more roles has them as chips; without one picked the page shows everything.
+- **Kategorie** can be browsed by programme, author and performer. Names go by surname, and the
+  letters stay on screen over them.
 - **The most played** ("Nejposlouchanější") are counted over the last 24 hours; other periods are
   chips that show only with this sorting. Sorting hides nothing: what was played in the period goes
   first, the rest follows under its own heading, and an empty period is said in a sentence.
@@ -86,10 +93,13 @@ anybody else. How it sounds was tried with Orca in Firefox and Chromium.
 - **Focus** never falls back to the top of the page. In a new view it goes to the heading (of the
   results after a search), going back to the link that was followed, after sorting it stays, after
   removing something it moves to what took its place (focus.ts). A button that has it is never
-  `disabled`, only `aria-disabled` or `aria-busy`.
+  `disabled`, only `aria-disabled` or `aria-busy`. Nothing that stays on screen covers it
+  (`scroll-margin`).
 - **Announcements** tell what couldn't be known otherwise: how many were found, what was added or
   removed, what failed. Nothing talks over the recording.
 - **Hints** (`title`) go inside a button (`tip()`); on it they are read after the name.
+- **What stands above a title** (the author) comes after it in the code: a heading is where reading
+  starts, and it says the author too.
 - **Transcripts** are paragraphs with one button each. Following the voice stops when the reader
   goes elsewhere in the text, and starts again only when asked to.
 - **Every gesture** has a button that does the same with one tap.

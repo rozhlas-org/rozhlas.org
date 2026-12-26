@@ -9,10 +9,12 @@ import {
   favouritesView,
   finishShow,
   historyView,
-  loadSimilar,
+  loadRelated,
   omnisearchView,
   programmeView,
   programmesView,
+  peopleView,
+  personView,
   categoryGroupView,
   selectionView,
   recommendationsAllView,
@@ -63,6 +65,8 @@ async function resolve(): Promise<ViewResult> {
   if (path === "/search" || path === "/omnisearch") return omnisearchView(params);
   if (path === "/transcripts") return transcriptSearchView(params);
   if (path === "/programmes") return programmesView();
+  if (path === "/autori") return peopleView("author");
+  if (path === "/ucinkujici") return peopleView("performer");
   if (path === "/historie") return historyView(params);
   if (path === "/oblibene") return favouritesView();
   if (path === "/co-k-poslechu") return recommendationsAllView(params);
@@ -75,6 +79,9 @@ async function resolve(): Promise<ViewResult> {
 
   const programme = path.match(/^\/programme\/(.+)$/);
   if (programme) return programmeView(decodeSeg(programme[1]));
+
+  const person = path.match(/^\/osoba\/(.+)$/);
+  if (person) return personView(decodeSeg(person[1]), params);
 
   const vyber = path.match(/^\/vyber\/(.+)$/);
   if (vyber) return selectionView(decodeSeg(vyber[1]));
@@ -197,7 +204,7 @@ async function render({ y = 0, focus, stay, quiet }: Arrival = {}): Promise<void
     if (stay && view.say) announce(view.say);
     finishShow(); // tint the show page after its cover
     mountResume();
-    void loadSimilar(); // lazily fill "Podobné pořady" if this view has the mount
+    void loadRelated(); // the rows below a show
     mountOffline(view.show); // the download control of a show's page
     document.getElementById("auth-pw")?.focus(); // /auth: focus the password field
   } catch (err) {
@@ -281,9 +288,16 @@ window.addEventListener(
   { passive: true },
 );
 
-/** A skip link: to the heading of the content, or to the player's main button. */
+/** A link within the page: to the heading of the content, to the player's main button or to a letter
+ *  in a list. */
 function skipTo(href: string): void {
   if (href === "#app") return moveFocus();
+  if (href !== "#player") {
+    const heading = document.getElementById(href.slice(1))!;
+    heading.scrollIntoView();
+    heading.tabIndex = -1;
+    return heading.focus({ preventScroll: true });
+  }
   const player = document.getElementById("player")!;
   const play = player.querySelector<HTMLButtonElement>("#player-toggle")!;
   player.tabIndex = -1; // with nothing to play the button can't take the focus

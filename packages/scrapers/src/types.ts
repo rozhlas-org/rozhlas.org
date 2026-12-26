@@ -9,11 +9,6 @@ export interface MediaSource {
   headers?: Record<string, string>;
 }
 
-export interface ScrapedPerson {
-  name: string;
-  role: string; // host / author / guest
-}
-
 /** One part (díl) of a serialized show, with its own audio. */
 export interface ScrapedPart {
   /** Díl number; undefined when the source doesn't say (the saver then places the díl). */
@@ -35,7 +30,6 @@ export interface ScrapedShow {
   publishedAt?: Date;
   durationSec?: number;
   language?: string;
-  people?: ScrapedPerson[];
   categories?: string[];
   tags?: string[];
   artworkUrl?: string;
@@ -43,8 +37,8 @@ export interface ScrapedShow {
   media?: MediaSource;
   parts?: ScrapedPart[];
   /** The serial's first díl isn't in `parts` (outside the crawled window, or expired at the
-   *  source) — so title, description and artwork come from a later one and must not replace
-   *  what is already stored. */
+   *  source) or its own record couldn't be read — so title, description and artwork may come
+   *  from a later díl and must not replace what is already stored. */
   partial?: boolean;
   /** Original payload, persisted to `shows.rawJson` for later re-derivation. */
   raw?: unknown;

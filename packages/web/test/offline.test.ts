@@ -8,7 +8,7 @@ const url = (cid: string) => `https://ipfs.rozhlas.org/ipfs/${cid}`;
 const file = (cid: string, streamable = true) => ({ container: null, codec: null, durationSec: 60, sizeBytes: 1000, streamable, cid, streamUrl: url(cid), hasTranscript: false });
 const show = (cids: string[], over: Partial<ShowDetail> = {}): ShowDetail => ({
   slug: "x", title: "X", description: "o čem to je", showName: null, source: "s", publishedAt: null, durationSec: null, artworkUrl: url("cover"),
-  plays: 0, displays: 0, people: [], categories: [], audio: [],
+  plays: 0, displays: 0, categories: [], audio: [],
   parts: cids.map((cid, i) => ({ idx: i + 1, title: null, durationSec: 60, audio: file(cid) })), ...over,
 });
 const saved = (of: ShowDetail, cids: string[]) =>
