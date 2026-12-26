@@ -48,6 +48,7 @@ import { betonovyLidiScraper } from "./betonovy-lidi/index.ts";
 import { stopyFaktaTajemstviScraper } from "./stopy-fakta-tajemstvi/index.ts";
 import { dokumentPlusScraper } from "./dokument-plus/index.ts";
 import { epsteinuvOstrovScraper } from "./epsteinuv-ostrov/index.ts";
+import { mizeniScraper } from "./mizeni/index.ts";
 
 /** page-key → strategy. Register new sources here (PLAN §5). */
 export const SCRAPERS: Record<string, Scraper> = {
@@ -98,6 +99,7 @@ export const SCRAPERS: Record<string, Scraper> = {
   [stopyFaktaTajemstviScraper.key]: stopyFaktaTajemstviScraper, // Stopy, fakta, tajemství... (Dvojka, Stanislav Motl)
   [dokumentPlusScraper.key]: dokumentPlusScraper, // Dokument Plus (Plus documentaries)
   [epsteinuvOstrovScraper.key]: epsteinuvOstrovScraper, // Epsteinův ostrov (Plus, one-time, unscheduled)
+  [mizeniScraper.key]: mizeniScraper, // Mizení (Vltava, one-time, unscheduled)
   [waveAudiobooksScraper.key]: waveAudiobooksScraper, // audiobooks (Radio Wave)
   [iradioScraper.key]: iradioScraper, // generic podcasts
 };
