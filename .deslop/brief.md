@@ -66,8 +66,14 @@ often in the dark. Many visitors are locked out of playback and only browse.
   soon as it stops playing, even between two díly, so silence plays over every gap (silence.ts).
 - **Silence that somebody wanted stays**, also when it was the phone that paused (headphones pulled
   out, a call). When finding a show takes long, what was pressed last counts.
-- **A download** goes on by itself after an outage. When the app is closed, the díly that have come
-  stay and the rest can be fetched later. It can be called off, and a removal taken back.
+- **"Stáhnout" asks where to.** The two ways open right under the button: "Do aplikace", which plays
+  here without a signal, and "Jako soubor", the recording or a ZIP with all díly. It asks every time
+  and remembers nothing. When a show is in the app already, the file is a button next to that.
+- **A download into the app** goes on by itself after an outage. When the app is closed, the díly that
+  have come stay and the rest can be fetched later. It can be called off, and a removal taken back.
+- **A file** is the browser's from the start of its download, so we say nothing more about it. Until
+  then, which takes seconds for a long show, "Připravuji soubor" stands in place of the button and can
+  be called off. Neither the page nor the recording that plays may stop because of it.
 - **Icons:** Phosphor only (regular; filled for the active tab and transport), from one sprite.
 - **Navigation:** on a phone four tabs within thumb reach, a compact player above them that opens
   to full screen; on a wide screen a header and a one-row player.

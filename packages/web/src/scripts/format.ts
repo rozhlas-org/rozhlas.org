@@ -88,6 +88,9 @@ export function countOf(n: number, one: string, few: string, many: string): stri
   return `${formatCount(n)}\u00a0${plural(n, one, few, many)}`;
 }
 
+/** What kind of file a recording is. By its codec: some are called .mp3 at the source and aren't. */
+export const fileType = (codec?: string | null): string => ({ aac: "m4a", mp2: "mp2", pcm_s16le: "wav" })[codec ?? ""] ?? "mp3";
+
 export const countShows = (n: number): string => countOf(n, "pořad", "pořady", "pořadů");
 export const countParts = (n: number): string => countOf(n, "díl", "díly", "dílů");
 

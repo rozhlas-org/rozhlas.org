@@ -21,6 +21,7 @@ import {
 import { getPerson, linkedSlugs, listPeople, relatedShows, ROLES, showCredits } from "../people.ts";
 import { omnisearch } from "../omnisearch.ts";
 import { transcriptSearch } from "../transcript-search.ts";
+import { showFile } from "../show-file.ts";
 
 const SORTS = new Set<SortKey>(["added", "plays"]);
 const PERIODS = new Set<Period>(["24h", "7d", "30d", "all"]);
@@ -37,6 +38,7 @@ apiRoutes.get("/", (c) =>
     endpoints: [
       "/api/shows?q=&programme=&source=&sort=added|plays&period=24h|7d|30d|all&page=",
       "/api/shows/:slug",
+      "/api/shows/:slug/file",
       "/api/shows/:slug/related",
       "/api/people?role=author|performer|director",
       "/api/people/:slug?role=&page=",
@@ -83,6 +85,12 @@ apiRoutes.get("/shows/:slug", async (c) => {
   if (!show) return c.json({ error: "not found" }, 404);
   c.header("Cache-Control", CATALOGUE_CACHE);
   return c.json({ ...show, ...showCredits(show) });
+});
+
+// The show as a file for the listener's own disk. It's on the gateway, this only says where.
+apiRoutes.get("/shows/:slug/file", async (c) => {
+  const url = await showFile(c.req.param("slug"));
+  return url ? c.redirect(url) : c.json({ error: "not found" }, 404);
 });
 
 // Transcript(s) for a show, grouped by part — lazy-loaded by the "Přepis" toggle.

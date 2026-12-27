@@ -201,6 +201,10 @@ already pinned with an unchanged checksum short-circuits.
 - **Hono JSON API** (shared by the site and external consumers):
   - `GET /api/shows` — paginate + filter (category, source, date range).
   - `GET /api/shows/:slug` — full detail incl. parts, stream URLs and credits.
+  - `GET /api/shows/:slug/file` — redirects to the show as a file on the gateway: the recording with
+    proper tags, or a ZIP with all díly. It's put together in IPFS out of blocks that are there
+    already (`show-file.ts`), so no audio goes through the API or lies on the disk twice. Nothing
+    pins these files; after an `ipfs repo gc` they'd be made again when somebody asks.
   - `GET /api/shows/:slug/related` — other shows by its authors, then similar ones.
   - `GET /api/people?role=`, `GET /api/people/:slug?role=` — everybody with at least two shows;
     somebody's shows.
