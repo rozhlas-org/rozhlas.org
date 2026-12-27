@@ -498,17 +498,18 @@ form[role="search"] { position: relative; }
 .recent__head { display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; }
 .recent__head h2 { font-size: 1.125rem; line-height: 1.5rem; }
 .recent__head .btn { margin-right: calc(-1 * var(--s3)); }
-.recent-drop { position: absolute; z-index: 45; inset: calc(100% + var(--s2)) 0 auto; padding: var(--s1); border-radius: var(--r-m); background: var(--raised); box-shadow: var(--shadow); }
+/* it opens under a field or a button, over what is below */
+.drop { position: absolute; z-index: 45; inset: calc(100% + var(--s2)) 0 auto; padding: var(--s1); border-radius: var(--r-m); background: var(--raised); box-shadow: var(--shadow); }
+.drop :is(a, button):focus-visible { outline-offset: -3px; }
 :is(.recent, .recent-drop) li { display: flex; align-items: center; }
 :is(.recent, .recent-drop) a { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s3); min-height: 2.75rem; border-radius: var(--r-s); text-decoration: none; }
 :is(.recent, .recent-drop) .icon { color: var(--muted); }
 :is(.recent, .recent-drop) a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent .icon-btn { margin-right: calc(-1 * var(--s3)); }
 .recent-drop a { padding: 0 var(--s2); }
-.recent-drop a:focus-visible { outline-offset: -3px; }
 @media (hover: hover) and (pointer: fine) {
   .recent a:hover span { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 0.2em; }
-  .recent-drop a:hover { background: var(--fill); }
+  .recent-drop a:hover, .way:hover { background: var(--fill); }
 }
 
 /* nothing here yet, not found, something failed */
@@ -619,18 +620,24 @@ form[role="search"] { position: relative; }
 .show__tools { grid-area: tools; display: grid; gap: var(--s3); }
 .show__tools :is(.btn:not(.btn--play, .btn--strong), .action) { background: var(--on-tint); }
 .show__note { color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
-.actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.actions { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
 .action { flex-direction: column; width: 100%; min-height: 4rem; padding: var(--s2) var(--s1); gap: var(--s1); border-radius: var(--r-m); font-size: 0.875rem; line-height: 1.25rem; }
 /* the only one there is (locked): a plain wide button */
 .actions > .action:only-child { grid-column: 1 / -1; flex-direction: row; min-height: 3rem; gap: var(--s2); }
-.offline { display: contents; }
+.offline, .save { display: contents; }
+.way { display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 3.5rem; padding: var(--s2) var(--s3); border-radius: var(--r-s); text-align: left; text-decoration: none; }
+.way .icon { color: var(--muted); }
+.way b { display: block; font-weight: 600; }
+.way .muted { display: block; font-size: 0.875rem; line-height: 1.25rem; }
 .offline > .offline-state { grid-column: 1 / -1; }
 .offline-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--text); font-size: 0.875rem; line-height: 1.25rem; }
-.offline-state__acts { display: flex; gap: var(--s2); margin-left: auto; }
+.offline-state__acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .offline-progress { flex: 1 1 10rem; }
 .show-card__text > .offline-progress { margin-top: var(--s2); font-size: 0.875rem; line-height: 1.25rem; }
 .offline-progress__track { height: 4px; margin-top: var(--s1); border-radius: var(--r-full); background: var(--line); overflow: hidden; }
 .offline-progress__bar { height: 100%; background: var(--text); }
+.offline-progress:not([aria-valuenow]) .offline-progress__bar { width: 30%; animation: pass 1.1s linear infinite; } /* nobody knows how long */
+@keyframes pass { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 .share { display: flex; flex-wrap: wrap; gap: 0 var(--s2); margin-left: calc(-1 * var(--s2)); }
 .show__tools .share .btn { background: none; }
 .show__tools .share [aria-pressed="true"] { background: var(--on-tint); color: var(--text); }
@@ -669,6 +676,8 @@ form[role="search"] { position: relative; }
   .actions { display: contents; }
   .action { flex-direction: row; width: auto; min-height: 3rem; padding: 0 var(--s4); gap: var(--s2); }
   .offline > .offline-state { flex: 1 1 100%; max-width: 30rem; }
+  .save { position: relative; display: flex; }
+  .ways { left: auto; width: 20rem; }
   /* the text column continues under the title, not under the cover */
   .show__body { margin-top: var(--s8); padding-left: calc(var(--s6) + 17.5rem + var(--s8)); }
 }
@@ -1007,19 +1016,19 @@ html.no-play .part { cursor: default; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
-  .site-main[aria-busy="true"]::before { width: 100%; animation: none !important; }
+  .site-main[aria-busy="true"]::before, .offline-progress:not([aria-valuenow]) .offline-progress__bar { width: 100%; animation: none !important; }
 }
 
 /* ===== contrast set in the system =====
    More of it: the colours change in tokens.css, and controls get an edge. */
 @media (prefers-contrast: more) {
   :is(.btn, .pill, .action, .chip, .field, .seg, .tx-hit):not(.btn--quiet, .btn--danger) { box-shadow: inset 0 0 0 1px var(--muted); }
-  :is(.player, .tabbar, .recent-drop, .panel) { box-shadow: 0 0 0 1px var(--line); }
+  :is(.player, .tabbar, .drop, .panel) { box-shadow: 0 0 0 1px var(--line); }
 }
 /* A palette of one's own (Windows) takes backgrounds and shadows away. What they told is drawn with
    lines, and what is picked or playing in the system's colour for that. */
 @media (forced-colors: active) {
-  :is(.btn, .pill, .action, .chip, .field, .seg, .badge, .skip, .tx-hit, .recent-drop, .panel, .player__notice):not(.btn--quiet, .btn--danger) { border: 1px solid; }
+  :is(.btn, .pill, .action, .chip, .field, .seg, .badge, .skip, .tx-hit, .drop, .panel, .player__notice):not(.btn--quiet, .btn--danger) { border: 1px solid; }
   .btn[data-confirm] { border: 1px solid; }
   :is(.player, .tabbar) { border-top: 1px solid; }
   :is(.seg, .chips, .site-nav) :is(.is-active, [aria-current]), [aria-pressed="true"]:not(.icon-btn) { forced-color-adjust: none; background: Highlight; color: HighlightText; }

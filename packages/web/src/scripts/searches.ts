@@ -93,7 +93,7 @@ function offer(form: HTMLFormElement): void {
   let drop = form.querySelector<HTMLElement>(".recent-drop");
   if (!drop) {
     drop = document.createElement("ul");
-    drop.className = "recent-drop";
+    drop.className = "drop recent-drop";
     drop.setAttribute("role", "list");
     drop.hidden = true;
     drop.setAttribute("aria-label", "Nedávno hledané");

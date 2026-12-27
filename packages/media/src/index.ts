@@ -5,7 +5,8 @@ import { createLogger } from "@rozhlas/core";
 import { SourceGoneError } from "./errors.ts";
 
 export { SourceGoneError };
-export { makeThumbnail, thumbnailFromBuffer, type Thumbnail } from "./artwork.ts";
+export { makeThumbnail, thumbnailFromBuffer, toJpeg, type Thumbnail } from "./artwork.ts";
+export { newHead, type Tags } from "./tags.ts";
 export {
   transcribeAudio,
   chunkSegments,

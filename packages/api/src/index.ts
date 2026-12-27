@@ -71,4 +71,6 @@ mountBoard(app);
 
 log.info("api listening", { port: config.API_PORT, board: config.BULL_BOARD_PATH });
 
-export default { port: config.API_PORT, fetch: app.fetch };
+// Bun hangs up after 10 s in which nothing is sent, and a ZIP of a long show takes longer to make.
+// Cloudflare, which is in front of it, waits for 100.
+export default { port: config.API_PORT, fetch: app.fetch, idleTimeout: 110 };

@@ -81,3 +81,6 @@ export async function thumbnailFromBuffer(buf: Buffer, idHint: string): Promise<
   log.debug("thumbnail", { sourceBytes: buf.byteLength, outBytes: info.size });
   return { path, width: info.width, height: info.height, sizeBytes: info.size };
 }
+
+/** A cover of ours for a file that leaves the site: players don't know WebP. */
+export const toJpeg = (cover: Uint8Array): Promise<Buffer> => sharp(cover).jpeg({ quality: 85 }).toBuffer();
