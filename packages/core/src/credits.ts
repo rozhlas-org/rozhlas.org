@@ -75,6 +75,7 @@ const SAME_PERSON: Record<string, string> = {
   "marie-krepelkova": "maria-krepelkova",
   "marie-luisa-maresova": "luisa-marie-maresova",
   "mary-w-shelleyova": "mary-shelleyova",
+  "michaela-jendekova": "michala-jendruchova",
   "milostav-konig": "miloslav-konig",
   "miroslav-huska": "miroslav-hruska",
   "miroslav-mejzlik": "miloslav-mejzlik",
