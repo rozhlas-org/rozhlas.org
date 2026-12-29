@@ -1,0 +1,1 @@
+ALTER TABLE `shows` ADD `work_authors` text;

@@ -39,7 +39,8 @@ often in the dark. Many visitors are locked out of playback and only browse.
   selection's page. Five shows of each fit there; when it has more, a link says how many. A picture
   of its own, if it has one, is on its page only: over a row of covers it would look like a show.
 - **People:** a name leads to everything else by that person, so only those with at least two shows
-  have a link, a place in the lists and in search. On a show's page it's the author above the title
+  have a link, a place in the lists and in search. An author's name at a show is a link even if it's
+  their only one, because people expect it to be. On a show's page it's the author above the title
   and the credits, which leave the description and get a line each. Under the show come more by its
   author: "Karel Čapek: další pořady", the name first, so that it needn't be declined. A person with
   more roles has them as chips; without one picked the page shows everything.

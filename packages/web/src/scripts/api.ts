@@ -100,13 +100,14 @@ export interface PersonDetail extends ListResult, Person {
   role: Role | null;
 }
 
-/** Who made a show, read out of its texts. */
+/** Who made a show. */
 export interface Credits {
   /** The description without the credits at its end, and those line by line. */
   about: string;
   lines: { label: string; text: string }[];
-  /** Those who have a page, by the name that stands in the texts. */
-  people: { name: string; slug: string; role: Role }[];
+  /** Whose name is a link, as it stands in the texts. `more`: the author of other shows as well;
+   *  downloads from before 2026-12-29 don't say it and have only such authors. */
+  people: { name: string; slug: string; role: Role; more?: boolean }[];
 }
 
 /** Where to go from a show: others by its authors, then what is like it. */

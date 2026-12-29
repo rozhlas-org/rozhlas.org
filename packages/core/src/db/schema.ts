@@ -48,6 +48,7 @@ export const shows = sqliteTable(
     publishedAt: integer("published_at", { mode: "timestamp_ms" }),
     durationSec: integer("duration_sec"),
     language: text("language").default("cs"),
+    workAuthors: text("work_authors"), // who wrote the work, "A, B", when the source says so outside the text
     rawJson: text("raw_json"), // original API/HTML-derived payload
     partsText: text("parts_text"), // concatenated díl titles, for full-text search
     plays: integer("plays").notNull().default(0), // times audio was played

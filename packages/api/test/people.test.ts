@@ -20,31 +20,35 @@ const SHOWS: [string, string, string, string, number][] = [
   ["mlok", "Mlok obecný", "Příroda", "O obojživelnících.", 1],
   ["mlok-znovu", "Mlok obecný", "Příroda", "O obojživelnících.", 1.5],
   ["zaba", "Žába", "Příroda", "", 2],
+  ["princezna", "O princezně", "Velká pohádka", "Hrají: Jan Kos Napsala: Ema Suková", 400],
   ...["Jan Suk", "Petr Šmíd", "Jiří Chaloupka", "Ota Hák", "Jára Cimrman", "Karel Starší st."].flatMap((name): typeof SHOWS =>
     [1, 2].map((n) => [`${name} ${n}`, `${name}: Dílo ${n}`, "Povídka", "", 300]),
   ),
   ...Array.from({ length: 30 }, (_, i): (typeof SHOWS)[number] => [`plodny-${i}`, `Petr Plodný: Sloupek ${i}`, "Názory a argumenty", "", 90 + i]),
 ];
 
+// what the source has in its own field
+const WORK_AUTHORS: Record<string, string> = { stin: "Josef Čapek", princezna: "Josef Čapek" };
+
 beforeAll(() => {
   SHOWS.forEach(([slug, title, showName, description, at], i) => {
     const id = 2000 + i; // out of the way of the other files
     sqlite.run(
-      "INSERT INTO shows(id, source_key, source_id, slug, title, show_name, description, published_at, created_at, updated_at) VALUES (?1, 'people', ?2, ?2, ?3, ?4, ?5, ?6, 0, 0)",
-      [id, slug, title, showName, description, 1000 - i],
+      "INSERT INTO shows(id, source_key, source_id, slug, title, show_name, description, published_at, work_authors, created_at, updated_at) VALUES (?1, 'people', ?2, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0)",
+      [id, slug, title, showName, description, 1000 - i, WORK_AUTHORS[slug] ?? null],
     );
     sqlite.run("INSERT INTO audio_files(show_id, streamable, created_at, updated_at) VALUES (?, ?, 0, 0)", [id, slug === "zaba" ? 0 : 1]);
     upsertEmbedding(id, new Float32Array([Math.cos(at / 60), Math.sin(at / 60), 0, 0, 0, 0, 0, 0]));
-    db.transaction((tx) => savePeople(tx, id, { title, showName, description }));
+    db.transaction((tx) => savePeople(tx, id, { title, showName, description, workAuthors: WORK_AUTHORS[slug] }));
   });
 });
 
 test("the list goes by surname and leaves out those with a single show", async () => {
   const authors = await get("/people?role=author");
   expect(authors.map((p: any) => `${p.letter}: ${p.surname} ${p.count}`)).toEqual([
-    "C: Cimrman 2", "Č: Čapek 2", "Č: Čapek 4", "H: Hák 2", "Ch: Chaloupka 2", "P: Plodný 30", "S: Starší st. 2", "S: Suk 2", "Š: Šmíd 2",
+    "C: Cimrman 2", "Č: Čapek 3", "Č: Čapek 4", "H: Hák 2", "Ch: Chaloupka 2", "P: Plodný 30", "S: Starší st. 2", "S: Suk 2", "Š: Šmíd 2",
   ]);
-  expect(authors[1]).toEqual({ slug: "josef-capek", name: "Josef Čapek", surname: "Čapek", letter: "Č", count: 2 });
+  expect(authors[1]).toEqual({ slug: "josef-capek", name: "Josef Čapek", surname: "Čapek", letter: "Č", count: 3 });
   expect((await get("/people?role=performer")).map((p: any) => p.name)).toEqual(["Jan Kos", "Eva Malá"]);
   expect(await get("/people")).toEqual(authors);
 });
@@ -64,7 +68,7 @@ test("a person has all their shows, or those in one role", async () => {
   expect(new Set(pages.flatMap((p) => slugs(p.items))).size).toBe(30);
 });
 
-test("a show says who has a page, and to the older site only who wrote it", async () => {
+test("a show says whose name is a link, and to the older site only who wrote it", async () => {
   const valka = await get("/shows/valka");
   expect(valka.description).toBe("Román o mlocích. Čte: Eva Malá. Režie: Jan Kos");
   expect(valka.people).toEqual([{ name: "Karel Čapek", role: "author" }]);
@@ -72,14 +76,29 @@ test("a show says who has a page, and to the older site only who wrote it", asyn
     about: "Román o mlocích.",
     lines: [{ label: "Čte", text: "Eva Malá." }, { label: "Režie", text: "Jan Kos" }],
     people: [
-      { name: "Karel Čapek", role: "author", slug: "karel-capek" },
+      { name: "Karel Čapek", role: "author", slug: "karel-capek", more: true },
       { name: "Eva Malá", role: "performer", slug: "eva-mala" },
       { name: "Jan Kos", role: "director", slug: "jan-kos" },
     ],
   });
   const beseda = await get("/shows/beseda");
   expect(beseda.people).toEqual([{ name: "Jan Jediný", role: "author" }]);
-  expect(beseda.credits.people).toEqual([{ name: "Karel Čapek", role: "performer", slug: "karel-capek" }]);
+  // an author always, with a word that there is nothing else by them
+  expect(beseda.credits.people).toEqual([
+    { name: "Karel Čapek", role: "performer", slug: "karel-capek" },
+    { name: "Jan Jediný", role: "author", slug: "jan-jediny", more: false },
+  ]);
+});
+
+test("the author from the source's own field is there before whoever wrote the radio version", async () => {
+  const princezna = await get("/shows/princezna");
+  expect(princezna.people.map((p: any) => p.name)).toEqual(["Josef Čapek", "Ema Suková"]);
+  expect(princezna.credits.people).toEqual([
+    { name: "Josef Čapek", role: "author", slug: "josef-capek", more: true },
+    { name: "Jan Kos", role: "performer", slug: "jan-kos" },
+    { name: "Ema Suková", role: "author", slug: "ema-sukova", more: false },
+  ]);
+  expect((await get("/shows/princezna/related")).authors.map((a: any) => [a.slug, slugs(a.items)])).toEqual([["josef-capek", ["stin", "hmyz"]]]);
 });
 
 test("below a show are others by its authors, the nearest first, and then only what isn't theirs", async () => {
@@ -90,7 +109,7 @@ test("below a show are others by its authors, the nearest first, and then only w
   expect(slugs(valka.similar).slice(0, 3)).toEqual(["mlok", "beseda", "stin"]); // Žába has nothing to play
 
   const hmyz = await get("/shows/hmyz/related");
-  expect(hmyz.authors.map((a: any) => [a.slug, slugs(a.items)])).toEqual([["karel-capek", ["matka", "valka"]], ["josef-capek", ["stin"]]]);
+  expect(hmyz.authors.map((a: any) => [a.slug, slugs(a.items)])).toEqual([["karel-capek", ["matka", "valka"]], ["josef-capek", ["stin", "princezna"]]]);
   expect(slugs(hmyz.similar).filter((s) => ["valka", "matka", "matka-znovu", "stin", "hmyz"].includes(s))).toEqual([]);
 
   const plodny = await get("/shows/plodny-3/related");

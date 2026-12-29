@@ -70,6 +70,24 @@ test("who made the show follows its stored text", () => {
   expect(rows("SELECT name FROM people WHERE slug = 'tatjana-medvecka'")).toEqual([{ name: "Taťjana Medvecká" }]);
 });
 
+test("the author from the source's own field stays when a later run doesn't have it", () => {
+  const who = (id: number) => rows<{ name: string }>("SELECT name FROM show_people JOIN people ON people.id = person_id WHERE show_id = ? AND role = 'author' ORDER BY name", id).map((r) => r.name);
+  const save = (extra: Partial<ScrapedShow>) =>
+    saveShow("cetba", show("w", { title: "O princezně solimánské", description: "Napsal: František Pavlíček", media: { kind: "file", url: "w1" }, ...extra }));
+  const { showId } = save({});
+  expect(who(showId)).toEqual(["František Pavlíček"]);
+  // a new author alone doesn't change what the search by meaning goes by
+  expect(save({ workAuthors: "Karel Čapek" })).toMatchObject({ textChanged: false });
+  expect(row("SELECT work_authors FROM shows WHERE id = ?", showId)).toEqual({ work_authors: "Karel Čapek" });
+  for (const later of [{}, { workAuthors: "Josef Čapek", partial: true }]) {
+    save(later);
+    expect(who(showId)).toEqual(["František Pavlíček", "Karel Čapek"]);
+  }
+  const before = changes();
+  save({ workAuthors: "Karel Čapek" });
+  expect(changes()).toBe(before);
+});
+
 test("a later window of the serial adds its díl without touching the serial's own fields", () => {
   const { showId } = saveShow("cetba", show("b", { description: "Celý seriál", artworkUrl: "u1", parts: [part(1, 1), part(2, 2)] }));
   const r = saveShow(
