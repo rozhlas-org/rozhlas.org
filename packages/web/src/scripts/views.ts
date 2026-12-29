@@ -947,7 +947,7 @@ export async function showView(slug: string): Promise<ViewResult> {
         </div>
       </article>
       <div class="related" id="related" data-slug="${attr(show.slug)}" aria-busy="true">
-        ${credits.people.filter((p) => p.role === "author").slice(0, 2).map((p) => `<section><h2>${esc(moreBy(p))}</h2><ul class="rail" role="list">${skeletonCards(6)}</ul></section>`).join("")}
+        ${credits.people.filter((p) => p.role === "author" && p.more !== false).slice(0, 2).map((p) => `<section><h2>${esc(moreBy(p))}</h2><ul class="rail" role="list">${skeletonCards(6)}</ul></section>`).join("")}
         ${similarSection(skeletonCards(6))}
       </div>`,
   };

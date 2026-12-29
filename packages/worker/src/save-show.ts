@@ -49,6 +49,7 @@ function save(tx: Tx, sourceKey: string, s: ScrapedShow): SaveShowResult {
   const fields = {
     title: merge(s.title, prev?.title)!,
     description: merge(cleanDescription(s.description) || null, prev?.description),
+    workAuthors: merge(s.workAuthors, prev?.workAuthors),
     showName: merge(s.showName, prev?.showName),
     rawJson: merge(s.raw ? JSON.stringify(s.raw) : null, prev?.rawJson),
   };
@@ -87,6 +88,7 @@ function save(tx: Tx, sourceKey: string, s: ScrapedShow): SaveShowResult {
   if (
     !prev ||
     textChanged ||
+    prev.workAuthors !== want.workAuthors ||
     prev.partsText !== want.partsText ||
     prev.durationSec !== want.durationSec ||
     prev.publishedAt?.getTime() !== want.publishedAt?.getTime()

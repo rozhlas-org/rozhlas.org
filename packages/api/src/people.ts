@@ -1,5 +1,5 @@
-// Who wrote, performs in and directed the shows, as core/credits.ts reads it out of their texts, and
-// the ways from a person to everything else they made.
+// Who wrote, performs in and directed the shows, as core/credits.ts reads it, and the ways from a
+// person to everything else they made.
 import { and, count, countDistinct, eq, gte, sql } from "drizzle-orm";
 import { db, getEmbedding, personSlug, readCredits, schema, type Role } from "@rozhlas/core";
 import { fresh, l2, listShows, NEWEST, playable, showItemsByIds, similarShows, type Seen, type ShowListItem } from "./queries.ts";
@@ -8,8 +8,8 @@ const { people, showPeople, shows } = schema;
 
 export const ROLES: readonly Role[] = ["author", "performer", "director"];
 
-// Only somebody with this many shows gets a link, a place in a list or in the search. With one, the
-// link would lead back to the same show.
+// Only somebody with this many shows has a place in a list, in the search or a link at a show: with
+// one it would lead back to the same show. An author's name is a link always, as people expect it to be.
 const MIN_SHOWS = 2;
 const ROW_ITEMS = 6; // two full lines on a wide screen
 const ROWS = 2; // of authors, when a show has more of them
@@ -109,13 +109,16 @@ export function showCredits(show: Texts) {
   const { people, about, lines } = readCredits(show);
   return {
     // The site from before 2026-12-26, which phones may still have, prints all of these as authors.
-    people: people.filter((p) => p.role === "author"),
+    people: people.filter((p) => p.role === "author").map(({ name, role }) => ({ name, role })),
     credits: {
       /** The description without the credits at its end, and those line by line. */
       about,
       lines,
-      /** Who has a page, by the name that stands in the texts. */
-      people: people.map((p) => ({ ...p, slug: personSlug(p.name) })).filter((p) => linked().has(p.slug)),
+      /** Whose name is a link, as it stands in the texts, and if they wrote other shows as well. */
+      people: people
+        .map(({ name, role, written = name }) => ({ name: written, slug: personSlug(name), role }))
+        .filter((p) => p.role === "author" || linked().has(p.slug))
+        .map((p) => (p.role === "author" ? { ...p, more: (linked().get(p.slug)?.author ?? 0) >= MIN_SHOWS } : p)),
     },
   };
 }
@@ -129,7 +132,7 @@ export interface RelatedShows {
  *  twice, and nothing by those authors is among the similar ones. */
 export async function relatedShows(slug: string): Promise<RelatedShows> {
   const [show] = await db
-    .select({ id: shows.id, title: shows.title, description: shows.description, showName: shows.showName })
+    .select({ id: shows.id, title: shows.title, description: shows.description, showName: shows.showName, workAuthors: shows.workAuthors })
     .from(shows)
     .where(eq(shows.slug, slug))
     .limit(1);

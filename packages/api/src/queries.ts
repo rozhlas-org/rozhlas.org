@@ -1185,6 +1185,7 @@ export async function getShowBySlug(slug: string) {
     slug: show.slug,
     title: show.title,
     description: show.description,
+    workAuthors: show.workAuthors,
     showName: show.showName,
     source: show.sourceKey,
     publishedAt: show.publishedAt,

@@ -25,6 +25,8 @@ export interface ScrapedShow {
   sourceId: string;
   title: string;
   description?: string;
+  /** Who wrote the work, "Petr Pýcha, Jaroslav Rudiš", when the source has it apart from the text. */
+  workAuthors?: string;
   /** Series / programme name. */
   showName?: string;
   publishedAt?: Date;

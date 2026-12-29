@@ -24,6 +24,7 @@ export interface ApiEpisode {
     asset?: { url?: string };
     mirroredSerial?: { title?: string; totalParts?: number };
     audioLinks?: ApiAudioLink[];
+    artworkAuthors?: string | null; // who wrote the work; only in some programmes
   };
   relationships?: { serial?: { data?: { id?: string } | null } };
 }
@@ -46,11 +47,15 @@ async function getJson(ctx: ScrapeCtx, url: string): Promise<any> {
   ]);
 }
 
-/** A serial's own description ("" when it has none). It ends with the credits, which its díly
- *  usually leave out. */
-export async function serialDescription(ctx: ScrapeCtx, uuid: string): Promise<string> {
-  const json = await getJson(ctx, `${API}/serials/${uuid}`);
-  return json?.data?.attributes?.description ?? "";
+export interface SerialRecord {
+  /** It ends with the credits, which the díly usually leave out; "" when there is none. */
+  description: string;
+  artworkAuthors?: string | null;
+}
+/** What the source says about a serial as a whole. */
+export async function serialRecord(ctx: ScrapeCtx, uuid: string): Promise<SerialRecord> {
+  const own = (await getJson(ctx, `${API}/serials/${uuid}`))?.data?.attributes;
+  return { description: own?.description ?? "", artworkAuthors: own?.artworkAuthors };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { cleanDescription } from "@rozhlas/core/util";
 import type { Scraper, ScrapeCtx, ScrapedShow, ScrapedPart, MediaSource } from "../types.ts";
-import { iterateEpisodes, serialDescription, type ApiEpisode } from "./api.ts";
+import { iterateEpisodes, serialRecord, type ApiEpisode, type SerialRecord } from "./api.ts";
 import { enumerateShows, type HubConfig } from "./hub.ts";
 
 // API-based station source: fetches a show's episodes from the mujRozhlas JSON:API
@@ -51,8 +51,8 @@ export interface SerialAcc {
   showName: string;
   title?: string; // the serial's own title, when the API links it
   totalParts?: number; // how many díly the API says it has
-  description?: string; // its own; undefined when it couldn't be read
-  episodes: { part: ScrapedPart; description?: string; artworkUrl?: string }[];
+  own?: SerialRecord; // undefined when it couldn't be read
+  episodes: { part: ScrapedPart; description?: string; artworkUrl?: string; artworkAuthors?: string | null }[];
 }
 
 /** Numbered díly in order, then unnumbered ones by air date. */
@@ -77,6 +77,7 @@ function serialEpisode(ep: ApiEpisode): SerialAcc["episodes"][number] | null {
     },
     description: a.description,
     artworkUrl: a.asset?.url,
+    artworkAuthors: a.artworkAuthors,
   };
 }
 
@@ -101,6 +102,28 @@ export function longerDescription(a: string, b: string): string {
   return cleanDescription(b).length > cleanDescription(a).length ? b : a;
 }
 
+const NAME = /^\p{Lu}[\p{L}.'’´-]*(?: (?:(?:da|de|der|la|van|von|ze?) )*\p{Lu}[\p{L}.'’´-]*)*$/u;
+
+/** The names in the source's field for authors. It's typed by hand: "Petr Pýcha − Jaroslav Rudiš",
+ *  "Šanda Michal (1965)", "Kosmas /  Kosmova kronika česká", "anonym". */
+const authorNames = (field?: string | null): string[] =>
+  (field ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(\p{L}+) (\p{L}+) (?:PhDr\.|\(\d{4}\))$/u, "$2 $1")
+    .split(/ ?[,;/()] ?| [-−–] | a /)
+    .filter((name) => NAME.test(name))
+    .map((name) => (name === "Mikulášek Oldřich" ? "Oldřich Mikulášek" : name));
+
+/** Who wrote the work, "Petr Pýcha, Jaroslav Rudiš". Of a serial and its díly the serial can have it
+ *  wrong, so without a name in common the díly are right. */
+export function workAuthors(own?: string | null, parts: (string | null | undefined)[] = []): string | undefined {
+  const whole = authorNames(own);
+  const theirs = parts.flatMap((p) => authorNames(p));
+  const agreed = !theirs.length || whole.some((name) => theirs.includes(name)) ? whole : theirs;
+  return [...new Set(agreed)].join(", ") || undefined;
+}
+
 /** Fold a serial's episodes into one multi-part show; serial-level fields come from the
  *  earliest díl that has them. */
 export function serialToShow(g: SerialAcc): ScrapedShow {
@@ -110,13 +133,14 @@ export function serialToShow(g: SerialAcc): ScrapedShow {
   return {
     sourceId: g.sourceId,
     title: g.title ?? parts[0]?.title ?? "(untitled)",
-    description: longerDescription(g.description ?? "", eps.find((e) => e.description)?.description ?? ""),
+    description: longerDescription(g.own?.description ?? "", eps.find((e) => e.description)?.description ?? ""),
+    workAuthors: workAuthors(g.own?.artworkAuthors, eps.map((e) => e.artworkAuthors)),
     showName: g.showName,
     publishedAt: aired.length ? new Date(Math.max(...aired.map(Number))) : undefined,
     durationSec: parts.reduce((n, p) => n + (p.durationSec ?? 0), 0) || undefined,
     artworkUrl: eps.find((e) => e.artworkUrl)?.artworkUrl,
     parts,
-    partial: parts[0]?.idx !== 1 || g.description === undefined,
+    partial: parts[0]?.idx !== 1 || !g.own,
     raw: { serial: g.sourceId, parts: parts.length },
   };
 }
@@ -173,6 +197,7 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
                 sourceId: ep.id,
                 title: a.title ?? "(untitled)",
                 description: a.description,
+                workAuthors: workAuthors(a.artworkAuthors),
                 showName: show.name,
                 publishedAt: pub,
                 durationSec: dur,
@@ -234,7 +259,7 @@ export function makeApiScraper(cfg: ApiScraperConfig): Scraper {
       for (const g of serials.values()) {
         if (ctx.signal?.aborted) break;
         try {
-          g.description = await serialDescription(ctx, g.sourceId);
+          g.own = await serialRecord(ctx, g.sourceId);
           fetched++;
           beat();
         } catch (err) {

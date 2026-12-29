@@ -157,14 +157,16 @@ interface MediaSource {
 Core tables (indicative):
 - `sources` — registered scrapers, last run, enabled.
 - `shows` — id, source, source_id (unique per source), slug, title, description,
-  published_at, duration_sec, show/series name, language, raw_json.
+  published_at, duration_sec, show/series name, language, raw_json, work_authors (who wrote the work,
+  from the source's own field, which only some programmes fill in).
 - `show_parts` — multi-part shows/episodes (order, title, duration, own audio).
 - `show_plays` — plays per show and hour, for "most played" in the last day, week or month
   (`shows.plays` is the total).
 - `people` — who wrote, performs in or directed a show; `slug` is the name without accents.
-  `show_people` joins them to shows (role `author` · `performer` · `director`). Czech Radio has the
-  names only in its texts: `core/src/credits.ts` reads them out when the worker saves a show, and
-  `worker/scripts/fill-people.ts` does it for the whole archive when the rules change.
+  `show_people` joins them to shows (role `author` · `performer` · `director`). Except for
+  `work_authors`, Czech Radio has the names only in its texts: `core/src/credits.ts` reads them out
+  when the worker saves a show, and `worker/scripts/fill-people.ts` does it for the whole archive
+  when the rules change.
 - `categories`, `tags` + join tables.
 - `artworks` — show_id, ipfs_cid|url, width/height, role (cover/thumb).
 - `audio_files` — show_id/part_id, ipfs_cid, container/codec (e.g. m4a/AAC),

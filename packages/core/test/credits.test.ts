@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { personSlug, readCredits } from "../src/credits.ts";
 
 // All texts are Czech Radio's own, as they are stored: one paragraph, typos included.
-const read = (description: string, title = "", showName = "") => {
-  const c = readCredits({ title, description, showName });
+const read = (description: string, title = "", showName = "", workAuthors?: string) => {
+  const c = readCredits({ title, description, showName, workAuthors });
   const by = (role: string) => c.people.filter((p) => p.role === role).map((p) => p.name);
   return { ...c, author: by("author"), performer: by("performer"), director: by("director") };
 };
@@ -135,6 +135,49 @@ describe("titles", () => {
     expect(read("", "Jiří Karásek ze Lvovic: Zlověstná madona", "Povídky klasiků").author).toEqual(["Jiří Karásek ze Lvovic"]);
     expect(read("", "Výstava Gerti Deutsch: Fotografie", "Mozaika").people).toEqual([]);
     expect(read("", "Povídky klasiků: Zlověstná madona", "Povídky klasiků").people).toEqual([]);
+  });
+});
+
+describe("the source's own field", () => {
+  test("whoever wrote the work goes before the author of its radio version", () => {
+    const text = "Na motivy pohádky Karla Čapka pro rozhlas napsal František Pavlíček Hrají: Jiří Sovák";
+    expect(read(text, "O princezně solimánské", "Velká pohádka", "Karel Čapek")).toMatchObject({ author: ["Karel Čapek", "František Pavlíček"], performer: ["Jiří Sovák"] });
+    expect(read("", "Klání o Dorotičku. Povídky Zikmunda Wintera", "Povídka", "Zikmund Winter").author).toEqual(["Zikmund Winter"]);
+    expect(read("", "Petr Pýcha, Jaroslav Rudiš: Léto v Laponsku", "Hra na neděli", "Jaroslav Rudiš, Petr Pýcha").author).toEqual(["Petr Pýcha", "Jaroslav Rudiš"]);
+    expect(read("", "Křesťanství neboli Evropa", "Esej", "Novalis").author).toEqual(["Novalis"]);
+    expect(read("", "Haprdáns", "Hra na sobotu", "Divadlo Vosto5").author).toEqual([]);
+  });
+
+  test("it has the right name of somebody the text names in another form", () => {
+    const authors = (title: string, workAuthors: string) => read("", `${title}: Dílo`, "Hra na sobotu", workAuthors).author;
+    expect(authors("Josef H. A. Gallaš", "Josef Heřman Agapit Gallaš")).toEqual(["Josef Heřman Agapit Gallaš"]);
+    expect(authors("Johann Wolfgang von Goethe", "Johann Wolfgang Goethe")).toEqual(["Johann Wolfgang Goethe"]);
+    expect(authors("Lucia Magašvári", "Lucia Dolejší Magašvári")).toEqual(["Lucia Dolejší Magašvári"]);
+    expect(authors("Marion Brasch", "Marion Braschová")).toEqual(["Marion Braschová"]);
+    // relatives and namesakes
+    for (const other of ["Josef Čapek", "Karel Čapek-Chod", "Karel Čapek ml.", "Karla Čapková"]) expect(read("Napsal: Karel Čapek", "Dílo", "", other).author).toEqual([other, "Karel Čapek"]);
+    expect(read("Napsal: Petr Soukup", "Dílo", "", "Petra Soukupová").author).toHaveLength(2);
+  });
+
+  test("the title is right when they disagree", () => {
+    const authors = (title: string, workAuthors: string) => read("", title, "Povídka", workAuthors).author;
+    expect(authors("Charles Baudelaire: Vztahy", "Karel Čapek")).toEqual(["Charles Baudelaire"]);
+    expect(authors("Fredric Brown: Hvězdná myš", "Frederick Brown")).toEqual(["Fredric Brown"]);
+    expect(authors("Jasmína Houdek & Pavel Houdek: Moderní sebeobrana", "Jasmína Houdek")).toEqual(["Jasmína Houdek", "Pavel Houdek"]);
+    expect(authors("Dvakrát Raymond Carver: O čem mluvíme, když mluvíme o lásce", "Raymond Carver")).toEqual(["Raymond Carver"]);
+    expect(authors("Minout Prahu: Povídky Petera Stamma", "Peter Stamm")).toEqual(["Peter Stamm"]);
+    expect(authors("Povídky Jiřího Wolkera", "Petra Hynčíková")).toEqual([]);
+    expect(read("", "The best of JAMU", "Radiodokument", "David Vaughan").author).toEqual([]);
+  });
+
+  test("a typo in a label doesn't make another person, and the web learns what the text says", () => {
+    const { people } = readCredits({ title: "Modrý les", description: "Napsala: Lenka Langronová Režie: Jan Berger", workAuthors: "Lenka Lagronová, Karel Čapek" });
+    expect(people).toEqual([
+      { name: "Lenka Lagronová", role: "author", written: "Lenka Langronová" },
+      { name: "Karel Čapek", role: "author" },
+      { name: "Jan Berger", role: "director", written: "Jan Berger" },
+    ]);
+    expect(read("Napsala: Alena Morštajnová", "Alena Mornštajnová: Hana", "Povídka").author).toEqual(["Alena Mornštajnová"]);
   });
 });
 

@@ -1,13 +1,15 @@
-// Who made a show. Czech Radio has no data about it, only text: labels at the end of a description
-// ("Hrají: … Napsal: … Režie: …", one paragraph by the time we store it), sentences ("Čte Igor
-// Bareš.") and, in some programmes, the author before the colon of a title.
+// Who made a show. Czech Radio has a field for whoever wrote the work, which only some programmes fill
+// in. The rest is text: labels at the end of a description ("Hrají: … Napsal: … Režie: …", one
+// paragraph by the time we store it), sentences ("Čte Igor Bareš.") and, in some programmes, the author
+// before the colon of a title.
 import { slugify } from "./util.ts";
 
 export type Role = "author" | "performer" | "director";
 
 export interface Credits {
-  /** Names as the text has them, the first one mentioned first. */
-  people: { name: string; role: Role }[];
+  /** Authors of the work go before those of its radio version. `written` is the name as the text has
+   *  it; there is none when only the source's own field names them. */
+  people: { name: string; role: Role; written?: string }[];
   /** The description without the credits at its end. */
   about: string;
   /** Those credits, a label on each line; "" for a sentence that follows them. */
@@ -16,44 +18,101 @@ export interface Credits {
 
 // The same person under two names: a typo that keeps coming back, initials, a second surname.
 const SAME_PERSON: Record<string, string> = {
+  "a-s-puskin": "alexandr-sergejevic-puskin",
   "adela-kabacakova": "adela-kubacakova",
+  "alena-morstajnova": "alena-mornstajnova",
+  "alena-sasinova": "alena-sasinova-polarczyk",
+  "alexandr-stepanovic-grin": "alexandr-grin",
+  "antonie-martinec-formanova": "antonie-formanova",
+  "antonin-hart": "antonin-hardt",
+  "aro-tuuve": "tuuve-aro",
   "bela-schenkova": "izabela-schenkova",
+  "dalibor-fonda": "dalibor-funda",
+  "daniel-bamas": "daniel-bambas",
+  "denika-baresova": "denisa-baresova",
+  "dina-imbragimova": "dina-ibragimova",
   "dita-mandova-vojnarova": "dita-vojnarova",
+  "dominick-benedikt-hajek": "dominick-benedikt",
   "eva-klesnil-sinkovicova": "eva-sinkovicova",
   "f-s-fitzgerald": "francis-scott-fitzgerald",
+  "f-x-salda": "frantisek-xaver-salda",
+  "frantisek-hazlik": "frantisek-hanzlik",
+  "frantisk-nepil": "frantisek-nepil",
+  "fridrich-vasil": "vasil-fridrich",
+  "gaston-subrt": "gaston-subert",
   "h-g-wells": "herbert-george-wells",
   "hana-leheckova": "hana-d-leheckova",
+  "hana-mikolasova": "hana-mikolaskova",
+  "hans-strobl": "karl-hans-strobl",
+  "ignat-herrman": "ignat-herrmann",
   "isabela-schenkova": "izabela-schenkova",
   "ivana-anderlova": "ivana-andrlova",
+  "ivana-dencevova": "ivana-chmel-dencevova",
   "jakub-folvacny": "jakub-folvarcny",
   "jakub-folvarecny": "jakub-folvarcny",
+  "jana-andersikova": "jana-andresikova",
+  "jana-hlavackova": "jana-hlavacova",
+  "jana-juraskova": "anna-juraskova",
   "jaroslav-haidler": "jaroslav-achab-haidler",
   "jindrich-heller": "jindrich-bedrich-heller",
   "jiri-miroslav-valusek": "jiri-valusek",
+  "josef-kejchal": "josef-pejchal",
   "julije-stachivska": "julija-stachivska",
+  "justyna-hrazdilova": "justyna-hrazdirova",
   "klara-oltova": "klara-sedlackova-oltova",
+  "klara-sedlackova": "klara-sedlackova-oltova",
+  "krystof-rymsky": "krystof-rimsky",
   "l-mrkvicka": "ladislav-mrkvicka",
+  "lechnyr-ondrej": "ondrej-lechnyr",
+  "ljuba-skorepova": "luba-skorepova",
+  "luas-hlavica": "lukas-hlavica",
   "lubos-konir": "lubomir-konir",
+  "lucia-schneiderova": "lucie-schneiderova",
+  "lukas-hlavice": "lukas-hlavica",
   "lukas-prikazsky": "lukas-prikazky",
+  "magdalena-gracerova-chrzova": "magdalena-chrzova",
+  "marel-pospichal": "marek-pospichal",
+  "marie-krepelkova": "maria-krepelkova",
   "marie-luisa-maresova": "luisa-marie-maresova",
   "mary-w-shelleyova": "mary-shelleyova",
+  "milostav-konig": "miloslav-konig",
+  "miroslav-huska": "miroslav-hruska",
   "miroslav-mejzlik": "miloslav-mejzlik",
+  "miroslava-slavka-hozova": "miroslava-hozova",
   "miroslava-spankova-hozova": "miroslava-hozova",
   "n-v-gogol": "nikolaj-vasiljevic-gogol",
+  "nadezda-chrobokova-tomicova": "nadezda-chrobokova",
+  "nadezda-fortova-havova": "nadezda-havova",
+  "natalie-deakova": "natalia-deakova",
   "natalie-drabiscakova": "natalia-drabiscakova",
   "natalie-drebiscakova": "natalia-drabiscakova",
+  "natasa-gacova-noskova": "natasa-noskova-gacova",
   "olga-kasticka-zimmermannova": "olga-kasticka",
+  "olga-kastricka": "olga-kasticka",
   "olga-zimmermannova-kasticka": "olga-kasticka",
   "olivie-coco-rafajova": "coco-rafajova",
+  "pavel-sokup": "pavel-soukup",
+  "pavla-beretov": "pavla-beretova",
   "petera-gabor": "peter-gabor",
+  "petr-cervink": "petr-cervinka",
   "petr-gabor": "peter-gabor",
   "petr-pelzner": "petr-pelzer",
+  "robert-miklous": "robert-miklus",
+  "simona-poslerova": "simona-postlerova",
   "simona-vrbicka-koptova": "simona-vrbicka",
+  "stefan-josef-kubin": "josef-stefan-kubin",
   "stephan-grabinski": "stefan-grabinski",
   "theodor-slama": "teodor-slama",
+  "vera-eliasova": "vera-eliaskova",
+  "vera-hudackova-barochova": "vera-barochova",
+  "vera-zasterova-sasinkova": "vera-zasterova",
   "veronika-kubarova": "veronika-khek-kubarova",
   "vladimir-rusko": "vlado-rusko",
+  "vlasta-hrtlova": "vlasta-hartlova",
   "vojta-dyk": "vojtech-dyk",
+  "zdena-prochazkova": "zdenka-prochazkova",
+  "zdenka-pustkova": "zdenka-psutkova",
+  "zdnka-sajfertova": "zdenka-sajfertova",
   "zuzana-kajnarova-ricarova": "zuzana-kajnarova",
   "zuzana-ricarova": "zuzana-kajnarova",
 };
@@ -64,6 +123,30 @@ export function personSlug(name: string): string {
   return SAME_PERSON[slug] ?? slug;
 }
 
+/** One letter more, less or another. */
+function typo(a: string, b: string): boolean {
+  if (Math.min(a.length, b.length) < 5) return false; // Petr and Petra are two
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i);
+}
+
+/** One author of one show under two names: "A. S. Puškin" and "Alexandr Sergejevič Puškin", "Lucia
+ *  Magašvári" and "Lucia Dolejší Magašvári", "Marion Brasch" and "Marion Braschová", or a typo. */
+function sameName(a: string, b: string): boolean {
+  const [short, long] = [a, b].map((name) => personSlug(name).split("-")).sort((x, y) => x.length - y.length) as [string[], string[]];
+  const [s, l] = [short.pop()!, long.pop()!];
+  const firstNames = (alike: (x: string, y: string) => boolean): boolean => {
+    let i = 0;
+    return short.every((x) => {
+      while (i < long.length && !alike(x, long[i]!)) i++;
+      return i++ < long.length;
+    });
+  };
+  if (s === l) return firstNames((x, y) => x === y || (x.length === 1 || y.length === 1 ? x[0] === y[0] : typo(x, y)));
+  return (typo(s, l) || s === `${l}ova` || l === `${s}ova`) && firstNames((x, y) => x === y);
+}
+
 // ---- names ----
 
 // A label without its colon isn't a part of the name before it ("Čte Pavel Batěk Režie Jan …"),
@@ -71,7 +154,7 @@ export function personSlug(name: string): string {
 const HEAD =
   "Režie|Scénář|Napsal[aiy]?|Autor(?:ka|ky)?|Autoři|Hraj[eí]|Účinkuj[eí]|Čte|Čtou|Vypráví|Osoby|Obsazení|Připravil[aiy]?|Přeložil[aiy]?|" +
   "Překlad|Dramaturgie|Dramatizace|Hudba|Zvuk\\p{Ll}*|Produkce|Natočeno|Premiéra|Repríza|Tvůrčí|Dále|Host|Pro|Rozhlasov[áé]|Pořad|Poslouchejte|Poslechněte|" +
-  "Ve|Jak|Hra|Pan|Psáno|Přivedla|Večerní|\\p{Lu}{2,}";
+  "Ve|Jak|Hra|Pan|Psáno|Přivedla|Večerní|Minout|Prahy|\\p{Lu}{2,}";
 // "Karel", "D.", "Margoliová-Kovályová", "Süe-čchin"
 const WORD = `(?!(?:${HEAD})(?!\\p{L}))\\p{Lu}(?:[\\p{L}'’]+(?:-[\\p{L}'’]+)*|\\.)`;
 // Only another -á may follow -ová ("Klára Sedláčková Oltová", but "Režie Markéta Jahodová Jan Neruda: …").
@@ -163,7 +246,12 @@ const AUTHOR_FIRST = new Set([
   "Radiokniha", "Radioseriál", "Rozhlasová hra (Dvojka)", "Setkání s literaturou", "Sobotní drama", "Souzvuk", "Svět poezie",
   "Tip mujRozhlas", "Večerní drama", "Vltavské speciály",
 ]);
-const BYLINE = new RegExp(`(?:^|[.?!…] )(${NAMES}(?: ze? ${WORD})?): `, "u");
+const BYLINE = new RegExp(`(?:^|[.?!…] )(?:Dvakrát )?(${NAMES}(?: ze? ${WORD})?): `, "u");
+
+// Where the source's field is wrong: a programme with the same name at everything, and an editor who
+// is there in place of an author now and then.
+const ONE_FOR_ALL = "Radiodokument";
+const EDITOR = "petra-hyncikova";
 
 // Several stories in one show, each with its credits: "Natočeno: 1993 Hermann Hesse: Vlk Účinkuje: …"
 const NEXT_STORY = new RegExp(`(?<=(?:Natočeno|Premiéra):? (?:v roce )?(?:\\d{1,2}\\. ?(?:\\d{1,2}\\.|\\p{Ll}+) ?)?\\d{4}\\.? )(${NAMES}):(?= )`, "gu");
@@ -173,21 +261,35 @@ const FIRST_STORY = new RegExp(`(?<=^|[.?!…] )(${NAMES}): [^:]{1,90}$`, "u");
 const SENTENCE_AFTER =
   /^((?:v roce )?\d{4}(?=\.? \p{Lu})|\d{1,2}\. ?(?:\d{1,2}\.|\p{Ll}+) ?\d{4}(?=\.? \p{Lu})|.+?(?= (?:Pokud|Pořad|V pořadu) \p{Ll}))\.? (.+)$/u;
 
-/** Read the people and the credits out of a show's texts. */
-export function readCredits(show: { title: string; description?: string | null; showName?: string | null }): Credits {
+/** Read the people and the credits out of what is stored about a show. */
+export function readCredits(show: { title: string; description?: string | null; showName?: string | null; workAuthors?: string | null }): Credits {
   const text = (show.description ?? "").normalize("NFC");
   const programme = show.showName ?? "";
   const people = new Map<string, Credits["people"][number]>();
+  const put = (name: string, role: Role, written?: string) => {
+    const key = `${role} ${personSlug(name)}`;
+    const had = people.get(key);
+    if (had) had.written ??= written;
+    else people.set(key, { name, role, written });
+  };
+  const byline = AUTHOR_FIRST.has(programme) ? show.title.match(BYLINE)?.[1] : undefined;
+  const titled = byline ? (/ ze? /.test(byline) ? [byline] : namesIn(byline)) : [];
+  // The field has the whole name where a text has initials or a typo. If it agrees with none in the
+  // title, it's wrong: a translator, or a typo.
+  const field = programme === ONE_FOR_ALL ? [] : (show.workAuthors ?? "").split(", ").filter((name) => name && isPerson(name) && personSlug(name) !== EDITOR);
+  const given = !titled.length || field.some((f) => titled.some((t) => sameName(f, t))) ? field : [];
+  const authors = [...given];
   const add = (names: string[], roles: Role[]) => {
     for (const role of roles)
-      for (const name of names) {
-        const key = `${role} ${personSlug(name)}`;
-        if (!people.has(key)) people.set(key, { name, role });
+      for (const written of names) {
+        const name = (role === "author" && authors.find((a) => sameName(a, written))) || written;
+        if (role === "author") authors.push(name);
+        put(name, role, written);
       }
   };
 
-  const byline = AUTHOR_FIRST.has(programme) ? show.title.match(BYLINE)?.[1] : undefined;
-  if (byline) add(/ ze? /.test(byline) ? [byline] : namesIn(byline), ["author"]);
+  add(titled, ["author"]);
+  for (const name of given) put(name, "author");
 
   const stories = [...text.matchAll(NEXT_STORY)];
   const bylines = new Set(stories.map((m) => m.index + m[0].length)); // these colons don't end a label
